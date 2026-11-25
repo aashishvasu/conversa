@@ -74,6 +74,7 @@ def capabilities(provider: str, model: str) -> dict:
     if prefix is not None:
         record = _merge_caps(record, families[prefix])
     record = _merge_caps(record, caps.get("models", {}).get(model, {}))
+    record = _merge_caps(record, _TARGET_OVERRIDES.get((provider, model), {}))
     record.setdefault("hosted_search", entry.get("search_tool") if entry else None)
     record.setdefault("hosted_fetch", entry.get("fetch_tool") if entry else None)
     reasoning = record["reasoning"]
@@ -103,18 +104,64 @@ def clamp_effort(levels, effort: str) -> str:
     )
 
 
+# A MODELS entry may end in @target: a known model id whose record and price it copies, or built-in
+# profiles joined with +. A profile is a partial override; everything it does not name inherits.
+_PROFILES = {
+    "tools": {"tools": True},
+    "vision": {"vision": True},
+    "reasoning": {"reasoning": {"format": "effort", "levels": EFFORT_VALUES}, "temperature": False},
+}
+_TARGET_OVERRIDES: dict[tuple[str, str], dict] = {}
+_PRICE_SOURCE: dict[tuple[str, str], tuple[str, str]] = {}
+
+
+def _model_index() -> dict[str, tuple[str, str]]:
+    index = {}
+    for entry in (BUILTIN_MODELS + "," + os.environ.get("MODELS", "")).split(","):
+        mid = entry.split("@")[0].partition(":")[0].strip()
+        if not mid:
+            continue
+        provider, name = split_model(mid)
+        index[mid] = (provider, name)
+        index[name] = (provider, name)
+    return index
+
+
+def _apply_target(provider: str, name: str, target: str) -> None:
+    if target in _PROFILES or "+" in target:
+        override: dict = {}
+        for part in target.split("+"):
+            if part not in _PROFILES:
+                _config_error(f"Unknown profile '{part}' in MODELS target @{target}")
+                return
+            override = _merge_caps(override, _PROFILES[part])
+        _TARGET_OVERRIDES[(provider, name)] = override
+        return
+    source = _model_index().get(target)
+    if source is None:
+        _config_error(f"Unknown MODELS target @{target} for {provider}/{name}")
+        return
+    _TARGET_OVERRIDES[(provider, name)] = capabilities(*source)
+    _PRICE_SOURCE[(provider, name)] = source
+
+
 def parse_models(raw: str) -> list[dict[str, object]]:
     out, seen = [], set()
     for entry in raw.split(","):
         entry = entry.strip()
         if not entry:
             continue
-        mid, _, label = entry.partition(":")
+        base, sep, target = entry.rpartition("@")
+        if not sep:
+            base, target = entry, ""
+        mid, _, label = base.partition(":")
         mid = mid.strip()
         if not mid or mid in seen:
             continue
         seen.add(mid)
         provider, name = split_model(mid)
+        if target.strip():
+            _apply_target(provider, name, target.strip())
         caps = capabilities(provider, name)
         out.append(
             {
@@ -141,17 +188,18 @@ def _missing(name: str) -> list[str]:
 
 
 CONFIGURED = {name for name in PROVIDERS if not _missing(name)}
-BUILTIN_MODELS = ",".join(entry["models"] for entry in PROVIDERS.values())
-ALL_MODELS = parse_models(BUILTIN_MODELS + "," + os.environ.get("MODELS", ""))
-MODELS = [model for model in ALL_MODELS if model["provider"] in CONFIGURED]
 CONFIG_ERRORS = []
 
 
 def _config_error(message: str) -> None:
-    CONFIG_ERRORS.append(message)
-    logger.warning("%s", message)
+    if message not in CONFIG_ERRORS:
+        CONFIG_ERRORS.append(message)
+        logger.warning("%s", message)
 
 
+BUILTIN_MODELS = ",".join(entry["models"] for entry in PROVIDERS.values())
+ALL_MODELS = parse_models(BUILTIN_MODELS + "," + os.environ.get("MODELS", ""))
+MODELS = [model for model in ALL_MODELS if model["provider"] in CONFIGURED]
 _requested = parse_models(os.environ.get("MODELS", ""))
 for _provider in sorted({model["provider"] for model in _requested if model["provider"] not in CONFIGURED}):
     if _provider in PROVIDERS:
@@ -216,19 +264,20 @@ def cost(
     when: datetime | None = None,
 ) -> tuple[float, bool]:
     """USD estimate for one generation, and whether the model has a published rate."""
-    entry = PROVIDERS.get(provider, {})
+    price_provider, price_model = _PRICE_SOURCE.get((provider, model), (provider, model))
+    entry = PROVIDERS.get(price_provider, {})
     prices = entry.get("prices", {})
-    rate_in, rate_out = prices.get(model, UNKNOWN_PRICE)
-    read_multiplier = entry.get("cache_read_multipliers", {}).get(model, CACHE_READ_MULTIPLIER)
+    rate_in, rate_out = prices.get(price_model, UNKNOWN_PRICE)
+    read_multiplier = entry.get("cache_read_multipliers", {}).get(price_model, CACHE_READ_MULTIPLIER)
     price_fn = entry.get("price")
     if price_fn is not None:
-        usd = price_fn(model, input_tokens, output_tokens, when or datetime.now(timezone.utc))
+        usd = price_fn(price_model, input_tokens, output_tokens, when or datetime.now(timezone.utc))
     else:
         usd = (input_tokens * rate_in + output_tokens * rate_out) / 1_000_000
     usd += cache_write * rate_in * CACHE_WRITE_MULTIPLIER / 1_000_000
     usd += cache_read * rate_in * read_multiplier / 1_000_000
     usd += search_requests * HOSTED_SEARCH_FEE_PER_1000 / 1000
-    return usd, model in prices
+    return usd, price_model in prices
 
 
 class Spend:

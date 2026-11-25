@@ -40,6 +40,7 @@ from providers.dialects import (
 from providers.registry import (
     CACHE_READ_MULTIPLIER,
     CACHE_WRITE_MULTIPLIER,
+    CONFIG_ERRORS,
     DIALECTS,
     HOSTED_SEARCH_FEE_PER_1000,
     UNKNOWN_PRICE,
@@ -278,6 +279,25 @@ weekend_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=
 assert peak_usd == ds_flat, peak_usd
 assert off_usd == peak_usd / 2, off_usd
 assert weekend_usd == peak_usd / 2, weekend_usd
+
+# @target in MODELS: a model copy takes its target's record and price; profiles union and inherit the rest.
+parse_models("openai/slice4-copy:Copy@gpt-6.2-sol")
+assert capabilities("openai", "slice4-copy") == capabilities("openai", "gpt-6.2-sol"), "a model copy equals its target's record"
+assert cost("openai", "slice4-copy", 1_000_000, 1_000_000) == cost("openai", "gpt-6.2-sol", 1_000_000, 1_000_000), "a model copy prices like its target"
+
+parse_models("openai/slice4-prof:Prof@tools+vision")
+prof = capabilities("openai", "slice4-prof")
+unset = capabilities("openai", "slice4-unset")
+assert prof["tools"] and prof["vision"], "combined profiles enable both capabilities"
+assert prof["reasoning"] == unset["reasoning"] and prof["cache"] == unset["cache"], "fields no profile names inherit"
+
+parse_models("openai/slice4-reason:Reason@reasoning")
+assert takes_reasoning("openai", "slice4-reason"), "the reasoning profile enables reasoning"
+assert capabilities("openai", "slice4-reason")["reasoning"]["levels"] == EFFORT_VALUES, "reasoning levels come from the exported constant"
+assert not capabilities("openai", "slice4-reason")["temperature"], "the reasoning profile drops temperature"
+
+parse_models("openai/slice4-bad:Bad@not-a-real-target")
+assert any("not-a-real-target" in error for error in CONFIG_ERRORS), "an unknown target is a config error"
 
 # Spend: totals plus a per-model breakdown, so as_dict() answers both the sidebar's total and a future per-model view.
 spend = Spend()
