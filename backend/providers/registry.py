@@ -1,5 +1,6 @@
 """Provider configuration, model ids, clients, and defaults."""
 
+from datetime import datetime, timezone
 import logging
 import os
 
@@ -212,13 +213,18 @@ def cost(
     cache_read: int = 0,
     cache_write: int = 0,
     search_requests: int = 0,
+    when: datetime | None = None,
 ) -> tuple[float, bool]:
     """USD estimate for one generation, and whether the model has a published rate."""
     entry = PROVIDERS.get(provider, {})
     prices = entry.get("prices", {})
     rate_in, rate_out = prices.get(model, UNKNOWN_PRICE)
     read_multiplier = entry.get("cache_read_multipliers", {}).get(model, CACHE_READ_MULTIPLIER)
-    usd = (input_tokens * rate_in + output_tokens * rate_out) / 1_000_000
+    price_fn = entry.get("price")
+    if price_fn is not None:
+        usd = price_fn(model, input_tokens, output_tokens, when or datetime.now(timezone.utc))
+    else:
+        usd = (input_tokens * rate_in + output_tokens * rate_out) / 1_000_000
     usd += cache_write * rate_in * CACHE_WRITE_MULTIPLIER / 1_000_000
     usd += cache_read * rate_in * read_multiplier / 1_000_000
     usd += search_requests * HOSTED_SEARCH_FEE_PER_1000 / 1000

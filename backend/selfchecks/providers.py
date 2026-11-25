@@ -1,6 +1,7 @@
 """Selfcheck: python -m selfchecks.providers"""
 
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace as Obj
 
@@ -45,6 +46,11 @@ from providers.registry import (
     clamp_effort,
 )
 from tools import DATETIME_TOOL, TOOL_REGISTRY
+
+# DeepSeek off-peak fixtures (UTC): a Wednesday inside a peak window, one outside it, and a Saturday.
+DS_PEAK = datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc)
+DS_OFFPEAK = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
+DS_WEEKEND = datetime(2026, 11, 28, 2, 0, tzinfo=timezone.utc)
 
 
 def request(model: str, temperature: float = 1.0) -> dict:
@@ -100,7 +106,7 @@ for name, entry in PROVIDERS.items():
 assert parse_models(PROVIDERS["compatible"]["models"]) == [], PROVIDERS["compatible"]["models"]
 deepseek_models = {model["id"] for model in parse_models(PROVIDERS["deepseek"]["models"])}
 assert deepseek_models, "deepseek provider has models"
-assert cost("deepseek", "deepseek-flash", 1_000_000, 0) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
+assert cost("deepseek", "deepseek-flash", 1_000_000, 0, when=DS_PEAK) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
 # DeepSeek's Responses web_search tool is v4-pro-only; flash ignores it. The record carries it per model.
 assert capabilities("deepseek", "deepseek-v4-pro")["hosted_search"], "v4-pro has hosted search"
 assert not capabilities("deepseek", "deepseek-flash")["hosted_search"], "flash has no hosted search"
@@ -262,6 +268,16 @@ usd, _ = cost("anthropic", "claude-sonnet-5", 0, 0, search_requests=1000)
 assert usd == HOSTED_SEARCH_FEE_PER_1000, usd
 usd, priced = cost("anthropic", "unknown-model-xyz", 1_000_000, 1_000_000)
 assert not priced and usd == sum(UNKNOWN_PRICE), usd
+
+# DeepSeek off-peak: peak windows price flat, everything else (weekends included) is half.
+ds_in, ds_out = PROVIDERS["deepseek"]["prices"]["deepseek-v4-pro"]
+ds_flat = (2_000_000 * ds_in + 1_000_000 * ds_out) / 1_000_000
+peak_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=DS_PEAK)
+off_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=DS_OFFPEAK)
+weekend_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=DS_WEEKEND)
+assert peak_usd == ds_flat, peak_usd
+assert off_usd == peak_usd / 2, off_usd
+assert weekend_usd == peak_usd / 2, weekend_usd
 
 # Spend: totals plus a per-model breakdown, so as_dict() answers both the sidebar's total and a future per-model view.
 spend = Spend()
