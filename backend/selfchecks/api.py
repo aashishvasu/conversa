@@ -410,6 +410,41 @@ async def complete_checks() -> None:
 
 asyncio.run(complete_checks())
 
+# A non-vision model's request drops its image blocks; a vision model keeps them. Only the outgoing
+# request changes, so the stored message still carries the image for a later vision model.
+captured: dict = {}
+
+
+async def capture_stream(*args, **_kwargs):
+    captured["args"] = args
+    yield {"done": True}
+
+
+async def vision_checks() -> None:
+    chat_api.stream_chat = capture_stream
+    img = {"type": "image", "source": {"type": "base64", "media_type": "image/webp", "data": "x"}}
+    req = chat_api.ChatTurnRequest.model_validate(
+        {
+            "messages": [{"role": "user", "content": [img, {"type": "text", "text": "look"}]}],
+            "turn_id": "t-vision",
+            "model": "deepseek/deepseek-v4-pro",
+        }
+    )
+    chat_api.resolve_model = lambda _model: ("deepseek", "deepseek-v4-pro")
+    async for _ in chat_api.chat_events(req):
+        pass
+    sent = captured["args"][2]
+    assert all(block.get("type") != "image" for block in sent[0]["content"]), "non-vision request drops image blocks"
+    assert any(block.get("type") == "text" for block in sent[0]["content"]), "text survives the strip"
+    chat_api.resolve_model = lambda _model: ("deepseek", "deepseek-flash")
+    async for _ in chat_api.chat_events(req):
+        pass
+    sent = captured["args"][2]
+    assert any(block.get("type") == "image" for block in sent[0]["content"]), "vision request keeps image blocks"
+
+
+asyncio.run(vision_checks())
+
 
 # All endpoints refuse a request without a token.
 unauthed = TestClient(FastAPI(routes=chat_api.router.routes))

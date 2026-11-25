@@ -61,7 +61,7 @@ Set these as environment variables when you start the backend container or local
 | `TRANSFER_MAX_ENTRY_BYTES` | no | `10000000` | Max bytes for one transfer payload. |
 | `TRANSFER_MAX_TOTAL_BYTES` | no | `50000000` | Max bytes held across all transfer payloads. |
 | `TRANSFER_MAX_ENTRIES` | no | `32` | Max transfer payloads held at once. |
-| `MODELS` | no | _(none)_ | **Extra** models to offer, as `provider/id:Label,id:Label`, appended to the built-in list. The label is optional. The provider is optional and defaults to `anthropic`, so `claude-opus-5` and `anthropic/claude-opus-5` mean the same model; every other provider's ids need its prefix (`openai/`, `deepseek/`, `compatible/`). Models older than Claude 4.6 use an earlier thinking format, so add their id to `LEGACY_MODELS` in `backend/providers/anthropic.py`. |
+| `MODELS` | no | _(none)_ | **Extra** models to offer, as `provider/id:Label,id:Label`, appended to the built-in list. The label is optional. The provider is optional and defaults to `anthropic`, so `claude-opus-5` and `anthropic/claude-opus-5` mean the same model; every other provider's ids need its prefix (`openai/`, `deepseek/`, `compatible/`). Models older than Claude 4.6 use an earlier thinking format; add a per-model `CAPABILITIES` entry for them in `backend/providers/anthropic.py`. |
 | `CORS_ORIGINS` | no | `*` | Dev-only comma-separated origins allowed by the backend. Production serves the SPA and API from one origin. |
 
 The `DEFAULT_*` conversation and research defaults can also be changed in **Global settings** or per conversation in **Conversation settings**.

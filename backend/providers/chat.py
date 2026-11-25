@@ -8,7 +8,7 @@ from tools import ConversaTool
 from tools.runner import DEFAULT_MAX_CALLS, DEFAULT_MAX_ROUNDS, ToolRunner, error_result, tool_frame
 
 from .dialects import _anthropic_stream, _chat_completions_stream, _responses_stream, openai_messages
-from .registry import PROVIDERS, cost, join_model
+from .registry import PROVIDERS, capabilities, cost, join_model
 from .tool_use import _anthropic_followup, _responses_followup, hosted_artifacts
 
 _DIALECT_STREAMS = {
@@ -79,7 +79,7 @@ async def stream_chat(
 ) -> AsyncIterator[dict]:
     """Stream a chat turn, executing app tools only for tool-capable dialects."""
     dialect = PROVIDERS[provider]["dialect"]
-    supports_tools = dialect in ("anthropic", "responses")
+    supports_tools = capabilities(provider, model)["tools"]
     selected_tools = {tool.name: tool for tool in (tools or [])} if supports_tools else {}
     search_selected = "search_web" in selected_tools
     fetch_selected = "fetch_url" in selected_tools

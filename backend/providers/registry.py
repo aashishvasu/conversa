@@ -12,10 +12,10 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-from .anthropic import PROVIDER as ANTHROPIC  # noqa: E402
-from .compatible import PROVIDER as COMPATIBLE  # noqa: E402
-from .deepseek import PROVIDER as DEEPSEEK  # noqa: E402
-from .openai import PROVIDER as OPENAI  # noqa: E402
+from .anthropic import PROVIDER as ANTHROPIC
+from .compatible import PROVIDER as COMPATIBLE
+from .deepseek import PROVIDER as DEEPSEEK
+from .openai import PROVIDER as OPENAI
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-5")
 DEFAULT_TEMPERATURE = float(os.environ.get("DEFAULT_TEMPERATURE", "1.0"))
@@ -45,7 +45,64 @@ def split_model(mid: str) -> tuple[str, str]:
     return (provider or "anthropic"), name
 
 
-def parse_models(raw: str) -> list[dict[str, str]]:
+# Capability shape every record resolves to; the fallback for a provider with no entry.
+_DEFAULT_CAPS = {
+    "reasoning": {"format": "none"},
+    "reasoning_off": None,
+    "temperature": True,
+    "tools": False,
+    "vision": False,
+    "cache": False,
+}
+
+
+def _merge_caps(base: dict, override: dict) -> dict:
+    out = {**base}
+    for key, value in override.items():
+        out[key] = {**out[key], **value} if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
+def capabilities(provider: str, model: str) -> dict:
+    """Resolve a model's capability record: provider defaults, then the longest family prefix, then the exact id."""
+    entry = PROVIDERS.get(provider)
+    caps = entry.get("capabilities", {}) if entry else {}
+    record = _merge_caps(_DEFAULT_CAPS, caps.get("default", {}))
+    families = caps.get("families", {})
+    prefix = max((p for p in families if model.startswith(p)), key=len, default=None)
+    if prefix is not None:
+        record = _merge_caps(record, families[prefix])
+    record = _merge_caps(record, caps.get("models", {}).get(model, {}))
+    record.setdefault("hosted_search", entry.get("search_tool") if entry else None)
+    record.setdefault("hosted_fetch", entry.get("fetch_tool") if entry else None)
+    reasoning = record["reasoning"]
+    if "levels" not in reasoning:
+        record["reasoning"] = {**reasoning, "levels": EFFORT_VALUES if reasoning.get("format") != "none" else ()}
+    return record
+
+
+def clamp_effort(levels, effort: str) -> str:
+    """Coerce a requested effort to the nearest level a model supports; '' (off) always passes through.
+
+    A level the model lacks becomes the highest supported level at or below it in low<medium<high
+    order, or the lowest supported level if none is at or below it. Mirrors the frontend clampEffort.
+    """
+    if not effort:
+        return ""
+    supported = [level for level in levels if level and level in EFFORT_VALUES]
+    if not supported:
+        return ""
+    if effort in supported:
+        return effort
+    target = EFFORT_VALUES.index(effort)
+    ordered = sorted(supported, key=EFFORT_VALUES.index)
+    return next(
+        (level for level in reversed(ordered) if EFFORT_VALUES.index(level) <= target),
+        ordered[0],
+    )
+
+
+def parse_models(raw: str) -> list[dict[str, object]]:
     out, seen = [], set()
     for entry in raw.split(","):
         entry = entry.strip()
@@ -56,15 +113,19 @@ def parse_models(raw: str) -> list[dict[str, str]]:
         if not mid or mid in seen:
             continue
         seen.add(mid)
-        provider = split_model(mid)[0]
-        # Cache support is a dialect property, not a per-model one: anthropic_system() marks every
-        # Anthropic model's stable half ephemeral, uniformly; every other dialect just rejoins it.
-        out.append({
-            "id": mid,
-            "label": label.strip() or mid,
-            "provider": provider,
-            "supports_cache": PROVIDERS.get(provider, {}).get("dialect") == "anthropic",
-        })
+        provider, name = split_model(mid)
+        caps = capabilities(provider, name)
+        out.append(
+            {
+                "id": mid,
+                "label": label.strip() or mid,
+                "provider": provider,
+                "supports_cache": caps["cache"],
+                "effort_levels": list(caps["reasoning"]["levels"]),
+                "vision": caps["vision"],
+                "tools": caps["tools"],
+            }
+        )
     return out
 
 

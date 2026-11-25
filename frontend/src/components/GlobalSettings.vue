@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
-import { EFFORT_LEVELS, RESEARCH_MODEL_FIELDS } from '../state/settings.js'
-import { downloadExport, globalSettings, importData, modelSupportsCache, models, persistGlobal, resetGlobalSettings, restoreSnapshot, snapshotInfo } from '../state/store.js'
+import { clampEffort, RESEARCH_MODEL_FIELDS } from '../state/settings.js'
+import { downloadExport, globalSettings, importData, modelEffortLevels, modelSupportsCache, modelSupportsTools, models, persistGlobal, resetGlobalSettings, restoreSnapshot, snapshotInfo } from '../state/store.js'
 import { convertImport } from '../state/importers.js'
 import { enterToSend, fontScale, locale, showThinkingAndSearch } from '../utils/prefs.js'
 import { needRefresh, applyUpdate } from '../utils/pwa.js'
@@ -19,6 +19,8 @@ import UiSwitch from './ui/UiSwitch.vue'
 
 const g = globalSettings
 const cacheSupported = computed(() => modelSupportsCache(g.value.model))
+const effortOptions = computed(() => modelEffortLevels(g.value.model))
+const toolsSupported = computed(() => modelSupportsTools(g.value.model))
 const importInput = ref(null)
 const restoreInput = ref(null)
 
@@ -138,9 +140,10 @@ function resetDefaults() {
         <div>
           <label class="mb-1 block text-muted">{{ $t('settings.thinkingEffort') }}</label>
           <UiSelect
-            :model-value="g.effort"
+            v-if="effortOptions.length > 1"
+            :model-value="clampEffort(effortOptions, g.effort)"
             :aria-label="$t('settings.thinkingEffort')"
-            :options="EFFORT_LEVELS.map(value => ({ value, label: $t(`effort.${value || 'off'}`) }))"
+            :options="effortOptions.map(value => ({ value, label: $t(`effort.${value || 'off'}`) }))"
             @update:model-value="setGlobal('effort', $event)"
           />
         </div>
@@ -191,12 +194,12 @@ function resetDefaults() {
       </TabsContent>
 
       <TabsContent value="tools" class="space-y-3 outline-none">
-        <UiSwitch v-model="g.tools_enabled" :label="$t('settings.toolsEnabled')" :help="$t('settings.toolsHelp')" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_web_search" :label="$t('settings.toolWebSearch')" :help="$t('settings.toolWebSearchHelp')" :disabled="!g.tools_enabled" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_fetch_url" :label="$t('settings.toolFetchUrl')" :help="$t('settings.toolFetchUrlHelp')" :disabled="!g.tools_enabled" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_datetime" :label="$t('settings.toolDatetime')" :disabled="!g.tools_enabled" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_calculator" :label="$t('settings.toolCalculator')" :disabled="!g.tools_enabled" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_random" :label="$t('settings.toolRandom')" :disabled="!g.tools_enabled" @update:model-value="persistGlobal" />
+        <UiSwitch v-model="g.tools_enabled" :label="$t('settings.toolsEnabled')" :help="$t('settings.toolsHelp')" :disabled="!toolsSupported" @update:model-value="persistGlobal" />
+        <UiSwitch v-model="g.tool_web_search" :label="$t('settings.toolWebSearch')" :help="$t('settings.toolWebSearchHelp')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
+        <UiSwitch v-model="g.tool_fetch_url" :label="$t('settings.toolFetchUrl')" :help="$t('settings.toolFetchUrlHelp')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
+        <UiSwitch v-model="g.tool_datetime" :label="$t('settings.toolDatetime')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
+        <UiSwitch v-model="g.tool_calculator" :label="$t('settings.toolCalculator')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
+        <UiSwitch v-model="g.tool_random" :label="$t('settings.toolRandom')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
         <div v-if="g.tools_enabled" class="border-t border-edge pt-3">
           <span class="mb-1 block text-muted">{{ $t('settings.toolLimits') }}</span>
           <div class="flex gap-2">

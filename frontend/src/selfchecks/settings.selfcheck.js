@@ -2,7 +2,7 @@
 // Covers the settings surface: key registration, the tool switch -> enabled_tools mapping, and the payload contract.
 import assert from 'node:assert'
 import { globalSettings } from '../state/store.js'
-import { effectiveSettings, enabledTools, SETTING_KEYS, TOOL_FIELDS } from '../state/settings.js'
+import { clampEffort, effectiveSettings, enabledTools, SETTING_KEYS, TOOL_FIELDS } from '../state/settings.js'
 import { chatRequest, utilityRequest } from '../prompt/request.js'
 
 // Every tool switch is a registered setting, and the backend schema names are fixed.
@@ -55,5 +55,15 @@ assert.ok(!('allow_tools' in util), 'the legacy allow_tools flag is gone from ut
 
 assert.ok(SETTING_KEYS.includes('research_min_sources'), 'research_min_sources must be in SETTING_KEYS')
 assert.ok(SETTING_KEYS.includes('research_max_sources'), 'research_max_sources must be in SETTING_KEYS')
+
+// Effort clamping: coercion is pure and deterministic, so a stored level the current model lacks still
+// sends a level that model accepts (the helper never mutates the stored value).
+assert.equal(clampEffort(['low', 'medium', 'high'], ''), '', 'off always passes through')
+assert.equal(clampEffort(['low', 'medium', 'high'], 'medium'), 'medium', 'a supported level is unchanged')
+assert.equal(clampEffort(['low', 'medium'], 'high'), 'medium', 'an unsupported level clamps to the highest supported one at or below it')
+assert.equal(clampEffort(['low', 'high'], 'medium'), 'low', 'a target a level below the request still clamps down, never up')
+assert.equal(clampEffort(['medium', 'high'], 'low'), 'medium', 'when no supported level is at or below, the lowest supported one wins')
+assert.equal(clampEffort([], 'high'), '', 'a model with no reasoning levels degrades to off')
+assert.equal(clampEffort(['', 'high'], 'medium'), 'high', 'an off placeholder in the levels list is ignored and never becomes the fallback')
 
 console.log('settings selfcheck OK')

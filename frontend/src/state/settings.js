@@ -67,6 +67,22 @@ export function effectiveSettings(owner, keys = SETTING_KEYS) {
   return out
 }
 
+// Coerce a requested effort to the closest level a model supports. '' (off) always passes through and a
+// model with no reasoning levels degrades to off; otherwise an unsupported level becomes the highest
+// supported one at or below it, or the lowest supported one if none is at or below. `levels` may carry
+// the off '' itself; rank from EFFORT_LEVELS ignores it.
+export function clampEffort(levels, effort) {
+  if (!effort) return ''
+  const rank = (level) => EFFORT_LEVELS.indexOf(level)
+  const supported = levels.filter((level) => rank(level) > rank(''))
+  if (supported.length === 0) return ''
+  if (supported.includes(effort)) return effort
+  const target = rank(effort)
+  const ordered = [...supported].sort((a, b) => rank(a) - rank(b))
+  const atOrBelow = ordered.filter((level) => rank(level) <= target)
+  return atOrBelow.length >= 1 ? atOrBelow[atOrBelow.length - 1] : ordered[0]
+}
+
 export function enabledTools(settings) {
   if (!settings?.tools_enabled) return []
   return TOOL_FIELDS.filter((field) => settings[field.key]).map((field) => field.tool)

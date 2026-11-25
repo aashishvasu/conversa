@@ -19,6 +19,7 @@ import { initUsage } from './usage.js'
 import { tr } from '../i18n/index.js'
 import { notify } from '../utils/notify.js'
 import { exportData as _exportData, exportLastSaved as _exportLastSaved, restoreData as _restoreData, restoreSnapshot as _restoreSnapshot } from './snapshot.js'
+import { EFFORT_LEVELS } from './settings.js'
 export { persistNow, ensureLoaded } from './persistence.js'
 export {
   activePane, attachedDocs, conversations, createConversation, createFromTemplate,
@@ -45,6 +46,21 @@ export function cacheModels(list) {
 // Defaults to true when the id is missing from the cached list (a stale pre-capability-flag cache, or not loaded yet): a control should never hide itself over a data gap, only over a model that actively says it can't cache.
 export function modelSupportsCache(modelId) {
   return models.value.find((m) => m.id === modelId)?.supports_cache ?? true
+}
+// The selectable effort option values for a model: the off '' plus the levels it accepts. A model with
+// no reasoning levels offers only off, and a missing/stale field falls back to the full EFFORT_LEVELS
+// set so a control never hides itself over a data gap.
+export function modelEffortLevels(modelId) {
+  const record = models.value.find((m) => m.id === modelId)
+  return record?.effort_levels ? ['', ...record.effort_levels] : EFFORT_LEVELS
+}
+// The model's image-input and app-tool support, defaulting to true when the id is missing from the
+// cached list for the same reason as modelSupportsCache: only an active no hides a control.
+export function modelSupportsVision(modelId) {
+  return models.value.find((m) => m.id === modelId)?.vision ?? true
+}
+export function modelSupportsTools(modelId) {
+  return models.value.find((m) => m.id === modelId)?.tools ?? true
 }
 export function persistGlobal() {
   savedGlobal = { ...globalSettings.value }

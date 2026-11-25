@@ -9,8 +9,8 @@ import { generateTitle } from '../jobs/titles.js'
 import { notify } from '../utils/notify.js'
 import { tr } from '../i18n/index.js'
 import { sendWindow } from '../prompt/payload.js'
-import { effectiveSettings, EFFORT_LEVELS } from '../state/settings.js'
-import { activeRunOf, createDoc, currentConversation, imagesOf, persistNow, releaseImages, removeRun, sidebarOpen } from '../state/store.js'
+import { clampEffort, effectiveSettings } from '../state/settings.js'
+import { activeRunOf, createDoc, currentConversation, imagesOf, modelEffortLevels, modelSupportsVision, persistNow, releaseImages, removeRun, sidebarOpen } from '../state/store.js'
 import { cancelTurn, turnState } from '../chat/coordinator.js'
 import { applyEdit, regenerate as regenerateTurn, removeMessage as deleteMessage } from '../chat/edit.js'
 import { cancelPreparation } from '../research/coordinator.js'
@@ -67,6 +67,8 @@ const windowStartId = computed(() =>
 )
 
 const convoSpend = computed(() => convo.value?.usage || { calls: 0, input: 0, output: 0, usd: 0, unpriced: 0 })
+
+const effortOptions = computed(() => modelEffortLevels(effectiveSettings(convo.value).model))
 
 watch(convo, () => {
   visibleCount.value = PAGE_SIZE
@@ -309,10 +311,11 @@ async function regenTitle() {
           @update:model-value="setModel"
         />
         <UiSelect
-          :model-value="effectiveSettings(convo).effort || ''"
+          v-if="effortOptions.length > 1"
+          :model-value="clampEffort(effortOptions, effectiveSettings(convo).effort || '')"
           :label="$t('settings.thinkingEffort')"
           :aria-label="$t('settings.thinkingEffort')"
-          :options="EFFORT_LEVELS.map(value => ({ value, label: $t(`effort.${value || 'off'}`) }))"
+          :options="effortOptions.map(value => ({ value, label: $t(`effort.${value || 'off'}`) }))"
           icon-only
           @update:model-value="setThinking"
         >
@@ -337,7 +340,7 @@ async function regenTitle() {
           <UiToolbarButton class="opacity-60" :label="$t('debug.button')" @click="panel = 'debug'"><Bug :size="16" /></UiToolbarButton>
         </ToolbarRoot>
       </div>
-      <div class="flex items-stretch gap-2 px-3 pb-3" @dragover.prevent @drop="!researchMode && onDrop($event)">
+      <div class="flex items-stretch gap-2 px-3 pb-3" @dragover.prevent @drop="!researchMode && modelSupportsVision(effectiveSettings(convo).model) && onDrop($event)">
         <div class="flex min-w-0 flex-1 flex-col gap-2">
           <div v-if="pendingImages.length" class="flex gap-2 overflow-x-auto">
             <div v-for="image in pendingImages" :key="image.id" class="relative shrink-0">
@@ -354,10 +357,10 @@ async function regenTitle() {
           :disabled="runActive || preparing"
           class="min-h-16 max-h-40 flex-1 resize-none rounded-md border border-edge bg-surface2 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-60"
           @keydown="onComposerKeydown"
-          @paste="onPaste"
+          @paste="modelSupportsVision(effectiveSettings(convo).model) && onPaste($event)"
         ></textarea>
             <input ref="imageInput" type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp" class="hidden" @change="onImageInput" />
-            <UiIconButton class="h-auto w-10" :label="$t('chat.attachImages')" :disabled="researchMode" @click="imageInput.click()"><Paperclip :size="18" /></UiIconButton>
+            <UiIconButton class="h-auto w-10" :label="$t('chat.attachImages')" :disabled="researchMode || !modelSupportsVision(effectiveSettings(convo).model)" @click="imageInput.click()"><Paperclip :size="18" /></UiIconButton>
           </div>
         </div>
         <UiIconButton v-if="!streaming" class="h-auto w-12" variant="primary" :label="researchMode ? $t('chat.startResearch') : $t('common.send')" :disabled="runActive || preparing" @click="send">

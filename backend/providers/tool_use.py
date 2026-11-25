@@ -6,6 +6,8 @@ import time
 from tools import ConversaTool, ToolCall, ToolResult
 from tools.web import ARTIFACT_FRESH_SECONDS
 
+from .registry import capabilities
+
 
 def field(obj: object, name: str) -> object | None:
     return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
@@ -132,28 +134,32 @@ class _ResponsesToolDeltas:
 
 
 def _anthropic_request_tools(
-    entry: dict,
+    provider: str,
+    model: str,
     app_tools: list[ConversaTool] | None = None,
     hosted_search: bool = False,
     hosted_fetch: bool = False,
 ) -> list[dict]:
+    record = capabilities(provider, model)
     tools = anthropic_tools(app_tools) if app_tools else []
     app_names = {tool.name for tool in app_tools} if app_tools else set()
-    if hosted_search and "search_web" not in app_names and entry.get("search_tool"):
-        tools.append({"type": entry["search_tool"], "name": "web_search", "max_uses": 5})
-    if hosted_fetch and "fetch_url" not in app_names and entry.get("fetch_tool"):
-        tools.append({"type": entry["fetch_tool"], "name": "web_fetch", "max_uses": 5})
+    if hosted_search and "search_web" not in app_names and record["hosted_search"]:
+        tools.append({"type": record["hosted_search"], "name": "web_search", "max_uses": 5})
+    if hosted_fetch and "fetch_url" not in app_names and record["hosted_fetch"]:
+        tools.append({"type": record["hosted_fetch"], "name": "web_fetch", "max_uses": 5})
     return tools
 
 
 def responses_request_tools(
-    entry: dict,
+    provider: str,
+    model: str,
     app_tools: list[ConversaTool] | None = None,
     hosted_search: bool = False,
 ) -> list[dict]:
+    record = capabilities(provider, model)
     tools = responses_tools(app_tools) if app_tools else []
     app_names = {tool.name for tool in app_tools} if app_tools else set()
-    search_tool = entry.get("search_tool")
+    search_tool = record["hosted_search"]
     if hosted_search and "search_web" not in app_names and search_tool:
         tools.append({"type": search_tool})
     return tools

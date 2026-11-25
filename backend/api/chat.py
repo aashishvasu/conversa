@@ -11,9 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import require_auth
 from api.sse import sse, sse_ping
-from research import runs
-from streams.log import EventLog
-from streams.registry import Registry
 from providers import (
     CONFIG_ERRORS,
     DEFAULT_EFFORT,
@@ -23,10 +20,15 @@ from providers import (
     DEFAULT_UTILITY_MODEL,
     EFFORT_VALUES,
     MODELS,
+    capabilities,
     join_model,
     resolve_model,
     stream_chat,
 )
+from providers.registry import clamp_effort
+from research import runs
+from streams.log import EventLog
+from streams.registry import Registry
 from tools import ToolConfigError, resolve_enabled_tools
 
 DEFAULT_NUM_MESSAGES = int(os.environ.get("DEFAULT_NUM_MESSAGES", "20"))
@@ -266,10 +268,24 @@ def chat_events(req: ChatRequest) -> AsyncIterator[dict]:
             400, {"code": "unknown_effort", "message": f"unknown effort level: {effort}", "effort": effort}
         )
     provider, model, selected_tools, system = resolve_next_system(req)
+    caps = capabilities(provider, model)
+    # A request the frontend did not shape is coerced to the model's supported effort levels. Only the
+    # local value below changes; the stored setting is never mutated.
+    effort = clamp_effort(caps["reasoning"]["levels"], effort)
+    messages = [message.model_dump() for message in req.messages]
+    if not caps["vision"]:
+        # A non-vision model cannot take image blocks; drop them from this request only, so switching
+        # back to a vision model leaves the originals intact.
+        messages = [
+            {**msg, "content": [block for block in msg["content"] if block.get("type") != "image"]}
+            if isinstance(msg["content"], list)
+            else msg
+            for msg in messages
+        ]
     return stream_chat(
         provider,
         model,
-        [message.model_dump() for message in req.messages],
+        messages,
         system,
         max_tokens,
         effort,
