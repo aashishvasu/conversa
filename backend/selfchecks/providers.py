@@ -51,7 +51,9 @@ def request(model: str, temperature: float = 1.0) -> dict:
 
 modern = apply_thinking(request("claude-opus-4-8"), "high", 4096)
 assert modern["thinking"] == {"type": "adaptive", "display": "summarized"}, modern
-assert modern["output_config"] == {"effort": "high"} and modern["max_tokens"] == max(4096, REASONING_OUTPUT_FLOOR), modern
+assert modern["output_config"] == {"effort": "high"} and modern["max_tokens"] == max(4096, REASONING_OUTPUT_FLOOR), (
+    modern
+)
 assert "temperature" not in modern, modern
 
 modern = apply_thinking(request("claude-opus-4-8"), "", 4096)
@@ -82,7 +84,7 @@ assert not parse_models("nosuch/model")[0]["supports_cache"], "an unknown provid
 # Every env var a provider reads is documented in backend/.env.example, so a provider cannot silently
 # read a key the user was never told to set. CLAUDE.md's provider checklist requires the pairing.
 env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
-env_documented = set(re.findall(r"^([A-Z0-9_]+)=", env_example, re.M))
+env_documented = set(re.findall(r"^([A-Z0-9_]+)=", env_example, re.MULTILINE))
 assert set(PROVIDERS) >= {"anthropic", "compatible", "deepseek", "openai"}, PROVIDERS
 for name, entry in PROVIDERS.items():
     assert entry["dialect"] in DIALECTS and entry["key_env"] and "models" in entry, name
@@ -97,7 +99,7 @@ assert parse_models(PROVIDERS["compatible"]["models"]) == [], PROVIDERS["compati
 deepseek_models = {model["id"] for model in parse_models(PROVIDERS["deepseek"]["models"])}
 assert deepseek_models, "deepseek provider has models"
 assert cost("deepseek", "deepseek-flash", 1_000_000, 0) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
-# DeepSeek's Responses API ignores web_search and other built-in tools, so the entry must not claim one.
+# DeepSeek's Responses web_search tool is v4-pro-only; a provider-level entry would also claim it for flash, which ignores it.
 assert not PROVIDERS["deepseek"].get("search_tool"), PROVIDERS["deepseek"]
 
 assert takes_reasoning("openai", "gpt-5.6-sol") and not takes_reasoning("openai", "gpt-4o")
@@ -123,9 +125,23 @@ responses = responses_kwargs("deepseek", "deepseek-v4-pro", [], None, 20, "low",
 assert responses["reasoning"] == {"effort": "low", "summary": "auto"}, responses
 assert responses["max_output_tokens"] == max(20, REASONING_OUTPUT_FLOOR), responses
 assert join_system(["stable", ""]) == "stable" and join_system("plain") == "plain"
-vision = [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/webp", "data": "DATA"}}, {"type": "text", "text": "look"}]}]
-assert openai_messages(vision, True)[0]["content"] == [{"type": "input_image", "image_url": "data:image/webp;base64,DATA"}, {"type": "input_text", "text": "look"}]
-assert openai_messages(vision, False)[0]["content"] == [{"type": "image_url", "image_url": {"url": "data:image/webp;base64,DATA"}}, {"type": "text", "text": "look"}]
+vision = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/webp", "data": "DATA"}},
+            {"type": "text", "text": "look"},
+        ],
+    }
+]
+assert openai_messages(vision, True)[0]["content"] == [
+    {"type": "input_image", "image_url": "data:image/webp;base64,DATA"},
+    {"type": "input_text", "text": "look"},
+]
+assert openai_messages(vision, False)[0]["content"] == [
+    {"type": "image_url", "image_url": {"url": "data:image/webp;base64,DATA"}},
+    {"type": "text", "text": "look"},
+]
 
 # Preparation uses the same dialect conversion as chat, despite being a non-streaming call.
 prepared_anthropic = complete_messages_kwargs("anthropic", "claude-opus-4-8", vision, ["stable", "volatile"], 1024, "")
@@ -136,26 +152,47 @@ assert prepared_responses["input"] == openai_messages(vision, True), prepared_re
 assert prepared_responses["instructions"] == "stable\n\nvolatile", prepared_responses
 assert prepared_responses["reasoning"] == {"effort": "none"}, prepared_responses
 prepared_chat = complete_messages_kwargs("compatible", "some-model", vision, ["stable", "volatile"], 1024, "")
-assert prepared_chat["messages"] == [{"role": "system", "content": "stable\n\nvolatile"}, *openai_messages(vision, False)], prepared_chat
+assert prepared_chat["messages"] == [
+    {"role": "system", "content": "stable\n\nvolatile"},
+    *openai_messages(vision, False),
+], prepared_chat
 
 assert anthropic_frame(Obj(type="content_block_delta", delta=Obj(type="text_delta", text="hello"))) == {"text": "hello"}
-assert anthropic_frame(Obj(type="content_block_delta", delta=Obj(type="thinking_delta", thinking="hmm"))) == {"think": "hmm"}
-assert anthropic_frame(Obj(type="content_block_stop", content_block={
-    "type": "server_tool_use", "name": "web_fetch", "input": {"url": "https://example.com"}
-})) == {"fetch": "https://example.com"}
+assert anthropic_frame(Obj(type="content_block_delta", delta=Obj(type="thinking_delta", thinking="hmm"))) == {
+    "think": "hmm"
+}
+assert anthropic_frame(
+    Obj(
+        type="content_block_stop",
+        content_block={"type": "server_tool_use", "name": "web_fetch", "input": {"url": "https://example.com"}},
+    )
+) == {"fetch": "https://example.com"}
 
 assert response_frame(Obj(type="response.output_text.delta", delta="hello")) == {"text": "hello"}
 assert response_frame(Obj(type="response.reasoning_text.delta", delta="hmm")) == {"think": "hmm"}
 assert response_frame(Obj(type="response.reasoning_summary_text.delta", delta="summary")) == {"think": "summary"}
-assert response_frame(Obj(type="response.output_item.done", item={
-    "type": "web_search_call", "action": {"type": "search", "query": "kettle"}
-})) == {"search": "kettle"}
-assert response_frame(Obj(type="response.output_text.annotation.added", annotation={
-    "type": "url_citation", "title": "Kettles", "url": "https://example.com/kettle"
-})) == {"results": [{"title": "Kettles", "url": "https://example.com/kettle"}]}
-assert response_frame(Obj(type="response.incomplete", response={"incomplete_details": {"reason": "max_output_tokens"}})) is None
-assert response_frame(Obj(type="response.incomplete", response={"incomplete_details": {"reason": "content_filter"}})) == {"error": "incomplete response: content_filter"}
-assert response_frame(Obj(type="response.failed", response={"error": {"message": "Invalid schema"}})) == {"error": "failed response: Invalid schema"}
+assert response_frame(
+    Obj(
+        type="response.output_item.done",
+        item={"type": "web_search_call", "action": {"type": "search", "query": "kettle"}},
+    )
+) == {"search": "kettle"}
+assert response_frame(
+    Obj(
+        type="response.output_text.annotation.added",
+        annotation={"type": "url_citation", "title": "Kettles", "url": "https://example.com/kettle"},
+    )
+) == {"results": [{"title": "Kettles", "url": "https://example.com/kettle"}]}
+assert (
+    response_frame(Obj(type="response.incomplete", response={"incomplete_details": {"reason": "max_output_tokens"}}))
+    is None
+)
+assert response_frame(
+    Obj(type="response.incomplete", response={"incomplete_details": {"reason": "content_filter"}})
+) == {"error": "incomplete response: content_filter"}
+assert response_frame(Obj(type="response.failed", response={"error": {"message": "Invalid schema"}})) == {
+    "error": "failed response: Invalid schema"
+}
 
 frames = chat_completion_frames(Obj(choices=[Obj(delta={"reasoning_content": "hmm", "content": "answer"})]))
 assert frames == [{"think": "hmm"}, {"text": "answer"}], frames
@@ -212,36 +249,65 @@ assert spend.as_dict()["models"]["openai/some-unknown-model"]["unpriced"] == 1, 
 assert spend.as_dict()["models"]["claude-haiku-4-5"]["unpriced"] == 0, "a priced model's row is not flagged"
 
 # anthropic_usage: cache and hosted-search counts alongside tokens, from message.usage.
-assert anthropic_usage(Obj(
-    input_tokens=10, output_tokens=5, cache_read_input_tokens=3, cache_creation_input_tokens=2,
-    server_tool_use=Obj(web_search_requests=1),
-)) == {"input": 10, "output": 5, "cache_read": 3, "cache_write": 2, "search_requests": 1}
-assert anthropic_usage(Obj(
-    input_tokens=10, output_tokens=5, cache_read_input_tokens=0, cache_creation_input_tokens=0,
-    server_tool_use=None,
-))["search_requests"] == 0
+assert anthropic_usage(
+    Obj(
+        input_tokens=10,
+        output_tokens=5,
+        cache_read_input_tokens=3,
+        cache_creation_input_tokens=2,
+        server_tool_use=Obj(web_search_requests=1),
+    )
+) == {"input": 10, "output": 5, "cache_read": 3, "cache_write": 2, "search_requests": 1}
+assert (
+    anthropic_usage(
+        Obj(
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+            server_tool_use=None,
+        )
+    )["search_requests"]
+    == 0
+)
 
 # responses_usage: terminal events carry usage, including a truncated one that already billed tokens.
 assert responses_usage(Obj(type="response.output_text.delta", delta="x")) is None
-assert responses_usage(Obj(type="response.incomplete", response={"usage": {"input_tokens": 8, "output_tokens": 0}})) == {
-    "input": 8, "output": 0, "cache_read": 0, "cache_write": 0, "search_requests": 0
-}
-usage = responses_usage(Obj(type="response.completed", response={"usage": {
-    "input_tokens": 8, "output_tokens": 4,
-    "input_tokens_details": {"cached_tokens": 6, "cache_write_tokens": 1},
-}}))
+assert responses_usage(
+    Obj(type="response.incomplete", response={"usage": {"input_tokens": 8, "output_tokens": 0}})
+) == {"input": 8, "output": 0, "cache_read": 0, "cache_write": 0, "search_requests": 0}
+usage = responses_usage(
+    Obj(
+        type="response.completed",
+        response={
+            "usage": {
+                "input_tokens": 8,
+                "output_tokens": 4,
+                "input_tokens_details": {"cached_tokens": 6, "cache_write_tokens": 1},
+            }
+        },
+    )
+)
 assert usage == {"input": 8, "output": 4, "cache_read": 6, "cache_write": 1, "search_requests": 0}, usage
 
 # chat_completion_usage: only the final chunk (stream_options include_usage) carries usage.
 assert chat_completion_usage(Obj(choices=[], usage=None)) is None
-usage = chat_completion_usage(Obj(choices=[], usage={
-    "prompt_tokens": 8, "completion_tokens": 4,
-    "prompt_tokens_details": {"cached_tokens": 6, "cache_write_tokens": 1},
-}))
+usage = chat_completion_usage(
+    Obj(
+        choices=[],
+        usage={
+            "prompt_tokens": 8,
+            "completion_tokens": 4,
+            "prompt_tokens_details": {"cached_tokens": 6, "cache_write_tokens": 1},
+        },
+    )
+)
 assert usage == {"input": 8, "output": 4, "cache_read": 6, "cache_write": 1, "search_requests": 0}, usage
 
 # Provider tool schema filtering and colliding capabilities prevention
-anthropic_tools_filtered = _anthropic_request_tools(PROVIDERS["anthropic"], [DATETIME_TOOL], hosted_search=True, hosted_fetch=False)
+anthropic_tools_filtered = _anthropic_request_tools(
+    PROVIDERS["anthropic"], [DATETIME_TOOL], hosted_search=True, hosted_fetch=False
+)
 assert [t["name"] for t in anthropic_tools_filtered] == ["datetime", "web_search"], anthropic_tools_filtered
 assert not any(t.get("name") == "web_fetch" for t in anthropic_tools_filtered), anthropic_tools_filtered
 assert not any(t.get("name") == "calculator" for t in anthropic_tools_filtered), "disabled tools are omitted"
