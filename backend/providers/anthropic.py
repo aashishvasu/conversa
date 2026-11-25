@@ -25,12 +25,20 @@ LEGACY_EFFORT_BUDGETS = {"low": 4000, "medium": 10000, "high": 24000}
 
 # USD per million tokens, input then output, bare model id -> rate. Update when published rates change.
 PRICES = {
-    "claude-sonnet-5-5": (2, 10), "claude-opus-5-5": (4, 20),
-    "claude-fable-5-2": (8, 40), "claude-fable-5-1": (10, 50), "claude-mythos-5-1": (10, 50),
-    "claude-fable-5": (10, 50), "claude-mythos-5": (10, 50),
-    "claude-opus-5": (5, 25), "claude-opus-4-8": (5, 25), "claude-opus-4-7": (5, 25),
-    "claude-opus-4-6": (5, 25), "claude-sonnet-5": (2, 10), "claude-sonnet-4-6": (3, 15),
-    "claude-haiku-5-5": (0.1, 0.5), # Haiku 5.5 prices by prompt size, investigate later
+    "claude-sonnet-5-5": (2, 10),
+    "claude-opus-5-5": (4, 20),
+    "claude-fable-5-2": (8, 40),
+    "claude-fable-5-1": (10, 50),
+    "claude-mythos-5-1": (10, 50),
+    "claude-fable-5": (10, 50),
+    "claude-mythos-5": (10, 50),
+    "claude-opus-5": (5, 25),
+    "claude-opus-4-8": (5, 25),
+    "claude-opus-4-7": (5, 25),
+    "claude-opus-4-6": (5, 25),
+    "claude-sonnet-5": (2, 10),
+    "claude-sonnet-4-6": (3, 15),
+    "claude-haiku-5-5": (0.1, 0.5),  # Haiku 5.5 prices by prompt size, investigate later
     "claude-haiku-4-5": (1, 5),
 }
 
