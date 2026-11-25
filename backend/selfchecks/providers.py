@@ -97,7 +97,7 @@ assert parse_models(PROVIDERS["compatible"]["models"]) == [], PROVIDERS["compati
 deepseek_models = {model["id"] for model in parse_models(PROVIDERS["deepseek"]["models"])}
 assert deepseek_models, "deepseek provider has models"
 assert cost("deepseek", "deepseek-flash", 1_000_000, 0) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
-# DeepSeek's Responses API ignores web_search and other built-in tools, so the entry must not claim one.
+# DeepSeek's Responses web_search tool is v4-pro-only; a provider-level entry would also claim it for flash, which ignores it.
 assert not PROVIDERS["deepseek"].get("search_tool"), PROVIDERS["deepseek"]
 
 assert takes_reasoning("openai", "gpt-5.6-sol") and not takes_reasoning("openai", "gpt-4o")

@@ -1,4 +1,4 @@
-"""DeepSeek through its Responses API, with hosted web search, image input, and reasoning on every listed model."""
+"""DeepSeek through its Responses API, with reasoning on every listed model and image input on flash."""
 
 # USD per million tokens, input then output, peak-hours cache-miss rate. Update when published rates change.
 # DeepSeek discounts cache-hit input to roughly 3-5% of this rate and halves both rates off-peak; cost()
