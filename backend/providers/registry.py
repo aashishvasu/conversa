@@ -1,8 +1,9 @@
 """Provider configuration, model ids, clients, and defaults."""
 
-from datetime import datetime, timezone
 import logging
 import os
+from datetime import UTC, datetime
+from typing import Any
 
 from anthropic import AsyncAnthropic
 from dotenv import load_dotenv
@@ -145,7 +146,7 @@ def _apply_target(provider: str, name: str, target: str) -> None:
     _PRICE_SOURCE[(provider, name)] = source
 
 
-def parse_models(raw: str) -> list[dict[str, object]]:
+def parse_models(raw: str) -> list[dict[str, Any]]:
     out, seen = [], set()
     for entry in raw.split(","):
         entry = entry.strip()
@@ -224,7 +225,7 @@ def _build_client(name: str) -> AsyncAnthropic | AsyncOpenAI | None:
     return AsyncOpenAI(**kwargs)
 
 
-CLIENTS = {name: _build_client(name) for name in PROVIDERS}
+CLIENTS: dict[str, Any] = {name: _build_client(name) for name in PROVIDERS}
 
 
 def resolve_model(model_id: str) -> tuple[str, str]:
@@ -271,7 +272,7 @@ def cost(
     read_multiplier = entry.get("cache_read_multipliers", {}).get(price_model, CACHE_READ_MULTIPLIER)
     price_fn = entry.get("price")
     if price_fn is not None:
-        usd = price_fn(price_model, input_tokens, output_tokens, when or datetime.now(timezone.utc))
+        usd = price_fn(price_model, input_tokens, output_tokens, when or datetime.now(UTC))
     else:
         usd = (input_tokens * rate_in + output_tokens * rate_out) / 1_000_000
     usd += cache_write * rate_in * CACHE_WRITE_MULTIPLIER / 1_000_000

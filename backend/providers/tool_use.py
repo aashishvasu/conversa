@@ -2,6 +2,7 @@
 
 import json
 import time
+from typing import Any
 
 from tools import ConversaTool, ToolCall, ToolResult
 from tools.web import ARTIFACT_FRESH_SECONDS
@@ -9,7 +10,7 @@ from tools.web import ARTIFACT_FRESH_SECONDS
 from .registry import capabilities
 
 
-def field(obj: object, name: str) -> object | None:
+def field(obj: object, name: str) -> Any:
     return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
 
 
@@ -24,6 +25,16 @@ def anthropic_tools(tools: list[ConversaTool]) -> list[dict]:
 def responses_tools(tools: list[ConversaTool]) -> list[dict]:
     return [
         {"type": "function", "name": tool.name, "description": tool.description, "parameters": tool_schema(tool)}
+        for tool in tools
+    ]
+
+
+def chat_completions_tools(tools: list[ConversaTool]) -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "function": {"name": tool.name, "description": tool.description, "parameters": tool_schema(tool)},
+        }
         for tool in tools
     ]
 
@@ -133,6 +144,50 @@ class _ResponsesToolDeltas:
         return [call for key in self.order if (call := _tool_call(self.calls[key]))]
 
 
+class _ChatCompletionsToolDeltas:
+    def __init__(self):
+        self.calls: dict[int, dict] = {}
+        self.content = ""
+
+    def add(self, chunk: object) -> None:
+        choices = field(chunk, "choices")
+        if not isinstance(choices, list) or not choices:
+            return
+        delta = field(choices[0], "delta")
+        if (content := field(delta, "content")) and isinstance(content, str):
+            self.content += content
+        calls = field(delta, "tool_calls")
+        if not isinstance(calls, list):
+            return
+        for call in calls:
+            raw_index = field(call, "index")
+            index = raw_index if isinstance(raw_index, int) else 0
+            state = self.calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+            function = field(call, "function")
+            if call_id := field(call, "id"):
+                state["id"] = call_id
+            if name := field(function, "name"):
+                state["name"] = name
+            if arguments := field(function, "arguments"):
+                state["arguments"] += arguments
+
+    def parsed(self) -> list[ToolCall]:
+        return [call for state in self.calls.values() if (call := _tool_call(state))]
+
+    def message(self) -> dict:
+        message: dict[str, object] = {"role": "assistant", "content": self.content}
+        if self.calls:
+            message["tool_calls"] = [
+                {
+                    "id": state["id"],
+                    "type": "function",
+                    "function": {"name": state["name"], "arguments": state["arguments"]},
+                }
+                for state in self.calls.values()
+            ]
+        return message
+
+
 def _anthropic_request_tools(
     provider: str,
     model: str,
@@ -176,7 +231,7 @@ def _response_items(response: object) -> list[dict]:
     return [_as_dict(item) or item for item in field(response, "output") or []]
 
 
-def _anthropic_followup(messages: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
+def _anthropic_continuation(messages: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
     return [
         *messages,
         {"role": "assistant", "content": field(response, "content")},
@@ -269,7 +324,17 @@ def hosted_artifacts(dialect: str, response: object) -> list[dict]:
     return [_artifact_frame(artifact) for artifact in artifacts]
 
 
-def _responses_followup(input_items: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
+def _chat_completions_continuation(messages: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
+    choices = field(response, "choices") or []
+    assistant = field(choices[0], "message")
+    return [
+        *messages,
+        assistant,
+        *[{"role": "tool", "tool_call_id": result.call_id, "content": result.content} for result in results],
+    ]
+
+
+def _responses_continuation(input_items: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
     return [
         *input_items,
         *_response_items(response),
