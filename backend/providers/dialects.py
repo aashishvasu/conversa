@@ -16,13 +16,10 @@ from .tool_use import (
     _prefer_streamed_arguments,
     _ResponsesToolDeltas,
     anthropic_tool_calls,
-    anthropic_tools,  # noqa: F401 - re-export consumed by selfchecks.tool_runner
     chat_completions_tools,
     field,
     responses_request_tools,
     responses_tool_calls,
-    responses_tools,  # noqa: F401 - re-export consumed by selfchecks.tool_runner
-    tool_schema,  # noqa: F401 - re-export consumed by selfchecks.tool_runner
 )
 
 REASONING_OUTPUT_FLOOR = 32000
