@@ -40,6 +40,7 @@ from .registry import (
     MODELS,
     PROVIDERS,
     Spend,
+    capabilities,
     cost,
     join_model,
     parse_models,

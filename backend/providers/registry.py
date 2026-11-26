@@ -2,6 +2,8 @@
 
 import logging
 import os
+from datetime import UTC, datetime
+from typing import Any
 
 from anthropic import AsyncAnthropic
 from dotenv import load_dotenv
@@ -12,10 +14,10 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-from .anthropic import PROVIDER as ANTHROPIC  # noqa: E402
-from .compatible import PROVIDER as COMPATIBLE  # noqa: E402
-from .deepseek import PROVIDER as DEEPSEEK  # noqa: E402
-from .openai import PROVIDER as OPENAI  # noqa: E402
+from .anthropic import PROVIDER as ANTHROPIC
+from .compatible import PROVIDER as COMPATIBLE
+from .deepseek import PROVIDER as DEEPSEEK
+from .openai import PROVIDER as OPENAI
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-5")
 DEFAULT_TEMPERATURE = float(os.environ.get("DEFAULT_TEMPERATURE", "1.0"))
@@ -45,26 +47,134 @@ def split_model(mid: str) -> tuple[str, str]:
     return (provider or "anthropic"), name
 
 
-def parse_models(raw: str) -> list[dict[str, str]]:
+# Capability shape every record resolves to; the fallback for a provider with no entry.
+_DEFAULT_CAPS = {
+    "reasoning": {"format": "none"},
+    "reasoning_off": None,
+    "temperature": True,
+    "tools": False,
+    "vision": False,
+    "cache": False,
+}
+
+
+def _merge_caps(base: dict, override: dict) -> dict:
+    out = {**base}
+    for key, value in override.items():
+        out[key] = {**out[key], **value} if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
+def capabilities(provider: str, model: str) -> dict:
+    """Resolve a model's capability record: provider defaults, then the longest family prefix, then the exact id."""
+    entry = PROVIDERS.get(provider)
+    caps = entry.get("capabilities", {}) if entry else {}
+    record = _merge_caps(_DEFAULT_CAPS, caps.get("default", {}))
+    families = caps.get("families", {})
+    prefix = max((p for p in families if model.startswith(p)), key=len, default=None)
+    if prefix is not None:
+        record = _merge_caps(record, families[prefix])
+    record = _merge_caps(record, caps.get("models", {}).get(model, {}))
+    record = _merge_caps(record, _TARGET_OVERRIDES.get((provider, model), {}))
+    record.setdefault("hosted_search", entry.get("search_tool") if entry else None)
+    record.setdefault("hosted_fetch", entry.get("fetch_tool") if entry else None)
+    reasoning = record["reasoning"]
+    if "levels" not in reasoning:
+        record["reasoning"] = {**reasoning, "levels": EFFORT_VALUES if reasoning.get("format") != "none" else ()}
+    return record
+
+
+def clamp_effort(levels, effort: str) -> str:
+    """Coerce a requested effort to the nearest level a model supports; '' (off) always passes through.
+
+    A level the model lacks becomes the highest supported level at or below it in low<medium<high
+    order, or the lowest supported level if none is at or below it. Mirrors the frontend clampEffort.
+    """
+    if not effort:
+        return ""
+    supported = [level for level in levels if level and level in EFFORT_VALUES]
+    if not supported:
+        return ""
+    if effort in supported:
+        return effort
+    target = EFFORT_VALUES.index(effort)
+    ordered = sorted(supported, key=EFFORT_VALUES.index)
+    return next(
+        (level for level in reversed(ordered) if EFFORT_VALUES.index(level) <= target),
+        ordered[0],
+    )
+
+
+# A MODELS entry may end in @target: a known model id whose record and price it copies, or built-in
+# profiles joined with +. A profile is a partial override; everything it does not name inherits.
+_PROFILES = {
+    "tools": {"tools": True},
+    "vision": {"vision": True},
+    "reasoning": {"reasoning": {"format": "effort", "levels": EFFORT_VALUES}, "temperature": False},
+}
+_TARGET_OVERRIDES: dict[tuple[str, str], dict] = {}
+_PRICE_SOURCE: dict[tuple[str, str], tuple[str, str]] = {}
+
+
+def _model_index() -> dict[str, tuple[str, str]]:
+    index = {}
+    for entry in (BUILTIN_MODELS + "," + os.environ.get("MODELS", "")).split(","):
+        mid = entry.split("@")[0].partition(":")[0].strip()
+        if not mid:
+            continue
+        provider, name = split_model(mid)
+        index[mid] = (provider, name)
+        index[name] = (provider, name)
+    return index
+
+
+def _apply_target(provider: str, name: str, target: str) -> None:
+    if target in _PROFILES or "+" in target:
+        override: dict = {}
+        for part in target.split("+"):
+            if part not in _PROFILES:
+                _config_error(f"Unknown profile '{part}' in MODELS target @{target}")
+                return
+            override = _merge_caps(override, _PROFILES[part])
+        _TARGET_OVERRIDES[(provider, name)] = override
+        return
+    source = _model_index().get(target)
+    if source is None:
+        _config_error(f"Unknown MODELS target @{target} for {provider}/{name}")
+        return
+    _TARGET_OVERRIDES[(provider, name)] = capabilities(*source)
+    _PRICE_SOURCE[(provider, name)] = source
+
+
+def parse_models(raw: str) -> list[dict[str, Any]]:
     out, seen = [], set()
     for entry in raw.split(","):
         entry = entry.strip()
         if not entry:
             continue
-        mid, _, label = entry.partition(":")
+        base, sep, target = entry.rpartition("@")
+        if not sep:
+            base, target = entry, ""
+        mid, _, label = base.partition(":")
         mid = mid.strip()
         if not mid or mid in seen:
             continue
         seen.add(mid)
-        provider = split_model(mid)[0]
-        # Cache support is a dialect property, not a per-model one: anthropic_system() marks every
-        # Anthropic model's stable half ephemeral, uniformly; every other dialect just rejoins it.
-        out.append({
-            "id": mid,
-            "label": label.strip() or mid,
-            "provider": provider,
-            "supports_cache": PROVIDERS.get(provider, {}).get("dialect") == "anthropic",
-        })
+        provider, name = split_model(mid)
+        if target.strip():
+            _apply_target(provider, name, target.strip())
+        caps = capabilities(provider, name)
+        out.append(
+            {
+                "id": mid,
+                "label": label.strip() or mid,
+                "provider": provider,
+                "supports_cache": caps["cache"],
+                "effort_levels": list(caps["reasoning"]["levels"]),
+                "vision": caps["vision"],
+                "tools": caps["tools"],
+            }
+        )
     return out
 
 
@@ -79,17 +189,18 @@ def _missing(name: str) -> list[str]:
 
 
 CONFIGURED = {name for name in PROVIDERS if not _missing(name)}
-BUILTIN_MODELS = ",".join(entry["models"] for entry in PROVIDERS.values())
-ALL_MODELS = parse_models(BUILTIN_MODELS + "," + os.environ.get("MODELS", ""))
-MODELS = [model for model in ALL_MODELS if model["provider"] in CONFIGURED]
 CONFIG_ERRORS = []
 
 
 def _config_error(message: str) -> None:
-    CONFIG_ERRORS.append(message)
-    logger.warning("%s", message)
+    if message not in CONFIG_ERRORS:
+        CONFIG_ERRORS.append(message)
+        logger.warning("%s", message)
 
 
+BUILTIN_MODELS = ",".join(entry["models"] for entry in PROVIDERS.values())
+ALL_MODELS = parse_models(BUILTIN_MODELS + "," + os.environ.get("MODELS", ""))
+MODELS = [model for model in ALL_MODELS if model["provider"] in CONFIGURED]
 _requested = parse_models(os.environ.get("MODELS", ""))
 for _provider in sorted({model["provider"] for model in _requested if model["provider"] not in CONFIGURED}):
     if _provider in PROVIDERS:
@@ -114,7 +225,7 @@ def _build_client(name: str) -> AsyncAnthropic | AsyncOpenAI | None:
     return AsyncOpenAI(**kwargs)
 
 
-CLIENTS = {name: _build_client(name) for name in PROVIDERS}
+CLIENTS: dict[str, Any] = {name: _build_client(name) for name in PROVIDERS}
 
 
 def resolve_model(model_id: str) -> tuple[str, str]:
@@ -151,17 +262,23 @@ def cost(
     cache_read: int = 0,
     cache_write: int = 0,
     search_requests: int = 0,
+    when: datetime | None = None,
 ) -> tuple[float, bool]:
     """USD estimate for one generation, and whether the model has a published rate."""
-    entry = PROVIDERS.get(provider, {})
+    price_provider, price_model = _PRICE_SOURCE.get((provider, model), (provider, model))
+    entry = PROVIDERS.get(price_provider, {})
     prices = entry.get("prices", {})
-    rate_in, rate_out = prices.get(model, UNKNOWN_PRICE)
-    read_multiplier = entry.get("cache_read_multipliers", {}).get(model, CACHE_READ_MULTIPLIER)
-    usd = (input_tokens * rate_in + output_tokens * rate_out) / 1_000_000
+    rate_in, rate_out = prices.get(price_model, UNKNOWN_PRICE)
+    read_multiplier = entry.get("cache_read_multipliers", {}).get(price_model, CACHE_READ_MULTIPLIER)
+    price_fn = entry.get("price")
+    if price_fn is not None:
+        usd = price_fn(price_model, input_tokens, output_tokens, when or datetime.now(UTC))
+    else:
+        usd = (input_tokens * rate_in + output_tokens * rate_out) / 1_000_000
     usd += cache_write * rate_in * CACHE_WRITE_MULTIPLIER / 1_000_000
     usd += cache_read * rate_in * read_multiplier / 1_000_000
     usd += search_requests * HOSTED_SEARCH_FEE_PER_1000 / 1000
-    return usd, model in prices
+    return usd, price_model in prices
 
 
 class Spend:

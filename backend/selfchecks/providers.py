@@ -1,6 +1,7 @@
 """Selfcheck: python -m selfchecks.providers"""
 
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace as Obj
 
@@ -16,6 +17,7 @@ from providers import (
     chat_completion_usage,
     chat_completions_kwargs,
     complete_messages_kwargs,
+    capabilities,
     cost,
     field,
     join_model,
@@ -38,11 +40,18 @@ from providers.dialects import (
 from providers.registry import (
     CACHE_READ_MULTIPLIER,
     CACHE_WRITE_MULTIPLIER,
+    CONFIG_ERRORS,
     DIALECTS,
     HOSTED_SEARCH_FEE_PER_1000,
     UNKNOWN_PRICE,
+    clamp_effort,
 )
 from tools import DATETIME_TOOL, TOOL_REGISTRY
+
+# DeepSeek off-peak fixtures (UTC): a Wednesday inside a peak window, one outside it, and a Saturday.
+DS_PEAK = datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc)
+DS_OFFPEAK = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
+DS_WEEKEND = datetime(2026, 11, 28, 2, 0, tzinfo=timezone.utc)
 
 
 def request(model: str, temperature: float = 1.0) -> dict:
@@ -98,12 +107,39 @@ for name, entry in PROVIDERS.items():
 assert parse_models(PROVIDERS["compatible"]["models"]) == [], PROVIDERS["compatible"]["models"]
 deepseek_models = {model["id"] for model in parse_models(PROVIDERS["deepseek"]["models"])}
 assert deepseek_models, "deepseek provider has models"
-assert cost("deepseek", "deepseek-flash", 1_000_000, 0) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
-# DeepSeek's Responses web_search tool is v4-pro-only; a provider-level entry would also claim it for flash, which ignores it.
-assert not PROVIDERS["deepseek"].get("search_tool"), PROVIDERS["deepseek"]
+assert cost("deepseek", "deepseek-flash", 1_000_000, 0, when=DS_PEAK) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
+# DeepSeek's Responses web_search tool is v4-pro-only; flash ignores it. The record carries it per model.
+assert capabilities("deepseek", "deepseek-v4-pro")["hosted_search"], "v4-pro has hosted search"
+assert not capabilities("deepseek", "deepseek-flash")["hosted_search"], "flash has no hosted search"
+assert capabilities("deepseek", "deepseek-flash")["vision"], "flash takes images"
+assert not capabilities("deepseek", "deepseek-v4-pro")["vision"], "v4-pro does not"
 
 assert takes_reasoning("openai", "gpt-5.6-sol") and not takes_reasoning("openai", "gpt-4o")
 assert takes_reasoning("deepseek", "deepseek-v4-pro") and takes_reasoning("deepseek", "deepseek-flash")
+
+# Acceptance: the three capability one-offs resolve from per-model data, not id lists or provider branches.
+haiku = capabilities("anthropic", "claude-haiku-4-5")
+assert haiku["reasoning"]["format"] == "budget" and haiku["temperature"], haiku
+future = capabilities("anthropic", "claude-future-9")
+assert future["reasoning"]["format"] == "adaptive" and not future["temperature"], future
+gpt4o = capabilities("openai", "gpt-4o")
+assert gpt4o["reasoning"]["format"] == "none" and gpt4o["temperature"], gpt4o
+sol = capabilities("openai", "gpt-5.6-sol")
+assert sol["reasoning"]["format"] == "effort" and not sol["temperature"], sol
+assert set(sol["reasoning"]["levels"]) == set(EFFORT_VALUES), sol
+assert not gpt4o["reasoning"]["levels"], gpt4o
+gpt4o_resp = responses_kwargs("openai", "gpt-4o", [], None, 20, "", 0.7)
+assert gpt4o_resp["temperature"] == 0.7 and "reasoning" not in gpt4o_resp, gpt4o_resp
+v4pro_tools = responses_request_tools("deepseek", "deepseek-v4-pro", None, hosted_search=True)
+assert v4pro_tools == [{"type": capabilities("deepseek", "deepseek-v4-pro")["hosted_search"]}], v4pro_tools
+assert responses_request_tools("deepseek", "deepseek-flash", None, hosted_search=True) == [], "flash emits no hosted tool"
+
+# clamp_effort coerces a requested effort onto the model's levels; the frontend clampEffort mirrors it.
+assert clamp_effort(EFFORT_VALUES, "") == "", "off passes through"
+assert clamp_effort((), "high") == "", "a model with no levels degrades to off"
+assert clamp_effort(("low", "high"), "high") == "high", "a supported level is unchanged"
+assert clamp_effort(("low",), "high") == "low", "an unsupported level drops to the highest at or below it"
+assert clamp_effort(("medium", "high"), "low") == "medium", "with none at or below, the lowest supported wins"
 
 blocks = anthropic_system(["stable", "volatile"])
 assert blocks == [
@@ -234,6 +270,35 @@ assert usd == HOSTED_SEARCH_FEE_PER_1000, usd
 usd, priced = cost("anthropic", "unknown-model-xyz", 1_000_000, 1_000_000)
 assert not priced and usd == sum(UNKNOWN_PRICE), usd
 
+# DeepSeek off-peak: peak windows price flat, everything else (weekends included) is half.
+ds_in, ds_out = PROVIDERS["deepseek"]["prices"]["deepseek-v4-pro"]
+ds_flat = (2_000_000 * ds_in + 1_000_000 * ds_out) / 1_000_000
+peak_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=DS_PEAK)
+off_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=DS_OFFPEAK)
+weekend_usd, _ = cost("deepseek", "deepseek-v4-pro", 2_000_000, 1_000_000, when=DS_WEEKEND)
+assert peak_usd == ds_flat, peak_usd
+assert off_usd == peak_usd / 2, off_usd
+assert weekend_usd == peak_usd / 2, weekend_usd
+
+# @target in MODELS: a model copy takes its target's record and price; profiles union and inherit the rest.
+parse_models("openai/slice4-copy:Copy@gpt-6.2-sol")
+assert capabilities("openai", "slice4-copy") == capabilities("openai", "gpt-6.2-sol"), "a model copy equals its target's record"
+assert cost("openai", "slice4-copy", 1_000_000, 1_000_000) == cost("openai", "gpt-6.2-sol", 1_000_000, 1_000_000), "a model copy prices like its target"
+
+parse_models("openai/slice4-prof:Prof@tools+vision")
+prof = capabilities("openai", "slice4-prof")
+unset = capabilities("openai", "slice4-unset")
+assert prof["tools"] and prof["vision"], "combined profiles enable both capabilities"
+assert prof["reasoning"] == unset["reasoning"] and prof["cache"] == unset["cache"], "fields no profile names inherit"
+
+parse_models("openai/slice4-reason:Reason@reasoning")
+assert takes_reasoning("openai", "slice4-reason"), "the reasoning profile enables reasoning"
+assert capabilities("openai", "slice4-reason")["reasoning"]["levels"] == EFFORT_VALUES, "reasoning levels come from the exported constant"
+assert not capabilities("openai", "slice4-reason")["temperature"], "the reasoning profile drops temperature"
+
+parse_models("openai/slice4-bad:Bad@not-a-real-target")
+assert any("not-a-real-target" in error for error in CONFIG_ERRORS), "an unknown target is a config error"
+
 # Spend: totals plus a per-model breakdown, so as_dict() answers both the sidebar's total and a future per-model view.
 spend = Spend()
 spend.add("claude-haiku-4-5", 100, 50)
@@ -306,7 +371,7 @@ assert usage == {"input": 8, "output": 4, "cache_read": 6, "cache_write": 1, "se
 
 # Provider tool schema filtering and colliding capabilities prevention
 anthropic_tools_filtered = _anthropic_request_tools(
-    PROVIDERS["anthropic"], [DATETIME_TOOL], hosted_search=True, hosted_fetch=False
+    "anthropic", "claude-opus-4-8", [DATETIME_TOOL], hosted_search=True, hosted_fetch=False
 )
 assert [t["name"] for t in anthropic_tools_filtered] == ["datetime", "web_search"], anthropic_tools_filtered
 assert not any(t.get("name") == "web_fetch" for t in anthropic_tools_filtered), anthropic_tools_filtered
@@ -314,15 +379,15 @@ assert not any(t.get("name") == "calculator" for t in anthropic_tools_filtered),
 
 # Colliding capability: app search_web prevents hosted web_search
 search_tool = TOOL_REGISTRY["search_web"]
-colliding_anthropic = _anthropic_request_tools(PROVIDERS["anthropic"], [search_tool], hosted_search=True)
+colliding_anthropic = _anthropic_request_tools("anthropic", "claude-opus-4-8", [search_tool], hosted_search=True)
 assert [t["name"] for t in colliding_anthropic] == ["search_web"], colliding_anthropic
 
-responses_tools_filtered = responses_request_tools(PROVIDERS["openai"], [DATETIME_TOOL], hosted_search=True)
+responses_tools_filtered = responses_request_tools("openai", "gpt-5.6-sol", [DATETIME_TOOL], hosted_search=True)
 assert len(responses_tools_filtered) == 2, responses_tools_filtered
 assert any(t.get("name") == "datetime" for t in responses_tools_filtered)
 assert any(t.get("type") == PROVIDERS["openai"]["search_tool"] for t in responses_tools_filtered)
 
-colliding_responses = responses_request_tools(PROVIDERS["openai"], [search_tool], hosted_search=True)
+colliding_responses = responses_request_tools("openai", "gpt-5.6-sol", [search_tool], hosted_search=True)
 assert len(colliding_responses) == 1 and colliding_responses[0].get("name") == "search_web"
 
 # Chat completions kwargs stays tool-free

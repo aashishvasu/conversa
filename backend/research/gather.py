@@ -61,10 +61,7 @@ async def _retry(call, retries=2):
 
 async def search(query, model_id, limit=8, search_prompt=None, spend=None):
     provider, model = providers.split_model(model_id)
-    hosted = None
-    entry = providers.PROVIDERS.get(provider)
-    if entry and entry.get("search_tool"):
-        hosted = _hosted_finder(provider)
+    hosted = _hosted_finder(provider, model)
     try:
         hits = await _retry(lambda: app_search.search(query, limit))
     except Exception:
@@ -73,13 +70,16 @@ async def search(query, model_id, limit=8, search_prompt=None, spend=None):
         hits = await _retry(lambda: hosted(query, model, limit, provider, search_prompt or PROMPTS["search"], spend, model_id))
     if hits is None:
         if hosted is None:
-            raise RuntimeError(f"provider {provider} has no hosted search and no app search key is configured")
+            raise RuntimeError(f"model {model_id} has no hosted search and no app search key is configured")
         hits = await _retry(lambda: hosted(query, model, limit, provider, search_prompt or PROMPTS["search"], spend, model_id))
     return app_search.filter_hits(hits, limit)
 
 
 async def _search_anthropic(query, model, limit, provider, prompt, spend=None, model_id=None):
-    tools = [{"type": providers.PROVIDERS[provider]["search_tool"], "name": "web_search", "max_uses": SEARCH_MAX_USES, "blocked_domains": app_search.BLOCKED_DOMAINS}]
+    tool = providers.capabilities(provider, model)["hosted_search"]
+    tools = [
+        {"type": tool, "name": "web_search", "max_uses": SEARCH_MAX_USES, "blocked_domains": app_search.BLOCKED_DOMAINS}
+    ]
     message = await providers.CLIENTS[provider].messages.create(model=model, max_tokens=4096, system=prompt, messages=[{"role": "user", "content": query}], tools=tools)
     if spend:
         usage = providers.anthropic_usage(message.usage)
@@ -104,18 +104,18 @@ def _responses_hits(response, limit):
 
 
 async def _search_responses(query, model, limit, provider, prompt, spend=None, model_id=None):
-    tool = providers.PROVIDERS[provider]["search_tool"]
+    tool = providers.capabilities(provider, model)["hosted_search"]
     response = await providers.CLIENTS[provider].responses.create(model=model, input=query, instructions=prompt, max_output_tokens=4096, tools=[{"type": tool}], tool_choice={"type": tool})
     if spend and response.usage:
         spend.add(model_id, providers.field(response.usage, "input_tokens") or 0, providers.field(response.usage, "output_tokens") or 0, search_requests=1)
     return _responses_hits(response, limit)
 
 
-def _hosted_finder(provider):
-    entry = providers.PROVIDERS.get(provider)
-    if not entry or not entry.get("search_tool"):
+def _hosted_finder(provider, model):
+    if not providers.capabilities(provider, model)["hosted_search"]:
         return None
-    return {"anthropic": _search_anthropic, "responses": _search_responses}.get(entry["dialect"])
+    dialect = providers.PROVIDERS[provider]["dialect"]
+    return {"anthropic": _search_anthropic, "responses": _search_responses}.get(dialect)
 
 
 async def note(question, page, model_id, spend=None, note_prompt=None):

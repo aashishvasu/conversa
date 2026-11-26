@@ -5,9 +5,19 @@ import os
 # This tool covers search and page opening; an empty value disables OpenAI hosted search.
 SEARCH_TOOL = os.environ.get("OPENAI_WEB_SEARCH_TOOL", "web_search")
 
-# Matching models take reasoning.effort and reject temperature. Other ids receive temperature.
-# Keep this prefix list aligned with the models exposed above.
-REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+# Reasoning families take reasoning.effort and reject temperature; every other id receives temperature.
+_REASONING_FAMILIES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+
+CAPABILITIES = {
+    "default": {
+        "reasoning": {"format": "none"},
+        "temperature": True,
+        "tools": True,
+        "vision": True,
+        "cache": False,
+    },
+    "families": {p: {"reasoning": {"format": "effort"}, "temperature": False} for p in _REASONING_FAMILIES},
+}
 
 # USD per million tokens, input then output. Update when published rates change.
 PRICES = {
@@ -28,8 +38,8 @@ PRICES = {
 PROVIDER = {
     "dialect": "responses",
     "key_env": "OPENAI_API_KEY",
+    "capabilities": CAPABILITIES,
     "search_tool": SEARCH_TOOL,
-    "reasoning_prefixes": REASONING_PREFIXES,
     "prices": PRICES,
     "models": (
         "openai/gpt-6.2-astra:GPT-6.2 Astra,openai/gpt-6.2-sol:GPT-6.2 Sol,"

@@ -6,9 +6,20 @@ This entry sends text and reads text plus optional reasoning_content. Research u
 
 import os
 
+CAPABILITIES = {
+    "default": {
+        "reasoning": {"format": "none"},
+        "temperature": True,
+        "tools": False,
+        "vision": True,
+        "cache": False,
+    },
+}
+
 PROVIDER = {
     "dialect": "chat_completions",
     "key_env": "OPENAI_COMPATIBLE_API_KEY",
+    "capabilities": CAPABILITIES,
     "base_url_env": "OPENAI_COMPATIBLE_BASE_URL",
     "base_url": os.environ.get("OPENAI_COMPATIBLE_BASE_URL"),
     "models": "",

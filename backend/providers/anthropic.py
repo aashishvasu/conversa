@@ -8,9 +8,9 @@ SEARCH_TOOL = os.environ.get("WEB_SEARCH_TOOL_VERSION", "web_search_20250305")
 FETCH_TOOL = os.environ.get("WEB_FETCH_TOOL_VERSION", "web_fetch_20250910")
 FETCH_BETA = os.environ.get("WEB_FETCH_BETA", "web-fetch-2025-09-10")
 
-# These models use fixed token budgets and accept temperature. Other ids use adaptive thinking and reject temperature.
-# Unknown ids follow the adaptive format. Add an id here when MODELS exposes another fixed-budget model.
-LEGACY_MODELS = {
+# Fixed-budget thinking models; they also accept temperature when not thinking. Every other id, including
+# unknown ones, uses adaptive thinking and rejects temperature.
+_LEGACY_IDS = (
     "claude-haiku-4-5",
     "claude-sonnet-4-5",
     "claude-opus-4-5",
@@ -18,7 +18,7 @@ LEGACY_MODELS = {
     "claude-sonnet-4-0",
     "claude-opus-4-0",
     "claude-3-haiku-20240307",
-}
+)
 
 # Legacy effort levels map to fixed budgets. Adaptive models size thinking from the qualitative effort value.
 LEGACY_EFFORT_BUDGETS = {"low": 4000, "medium": 10000, "high": 24000}
@@ -51,9 +51,21 @@ CACHE_READ_MULTIPLIERS = {
     "claude-mythos-5-1": 0.025,
 }
 
+CAPABILITIES = {
+    "default": {
+        "reasoning": {"format": "adaptive"},
+        "temperature": False,
+        "tools": True,
+        "vision": True,
+        "cache": True,
+    },
+    "models": {mid: {"reasoning": {"format": "budget"}, "temperature": True} for mid in _LEGACY_IDS},
+}
+
 PROVIDER = {
     "dialect": "anthropic",
     "key_env": "ANTHROPIC_API_KEY",
+    "capabilities": CAPABILITIES,
     "search_tool": SEARCH_TOOL,
     "fetch_tool": FETCH_TOOL,
     "fetch_beta": FETCH_BETA,

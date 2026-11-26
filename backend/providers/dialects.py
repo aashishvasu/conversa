@@ -2,24 +2,24 @@
 
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
+from typing import Any
 
 from public_error import error_frame
 from tools import ConversaTool
 
-from .anthropic import LEGACY_EFFORT_BUDGETS, LEGACY_MODELS
-from .registry import CLIENTS, DEFAULT_MAX_TOKENS, PROVIDERS, resolve_model
+from .anthropic import LEGACY_EFFORT_BUDGETS
+from .registry import CLIENTS, DEFAULT_MAX_TOKENS, PROVIDERS, capabilities, resolve_model
 from .tool_use import (
     _anthropic_request_tools,
     _AnthropicToolDeltas,
+    _ChatCompletionsToolDeltas,
     _prefer_streamed_arguments,
     _ResponsesToolDeltas,
     anthropic_tool_calls,
-    anthropic_tools,  # noqa: F401 - re-export consumed by selfchecks.tool_runner
+    chat_completions_tools,
     field,
     responses_request_tools,
     responses_tool_calls,
-    responses_tools,  # noqa: F401 - re-export consumed by selfchecks.tool_runner
-    tool_schema,  # noqa: F401 - re-export consumed by selfchecks.tool_runner
 )
 
 REASONING_OUTPUT_FLOOR = 32000
@@ -29,13 +29,14 @@ RESPONSE_END_EVENTS = ("response.completed", "response.incomplete", "response.fa
 
 def apply_thinking(kwargs: dict, effort: str, max_tokens: int) -> dict:
     """Attach Anthropic thinking config to a request kwargs dict."""
-    legacy = kwargs["model"] in LEGACY_MODELS
-    # AsyncMessages.stream() in SDK 1.3.0 has no temperature parameter. Legacy models still take it on the wire, so it rides in extra_body; thinking rejects it, so it is dropped there.
-    if (temperature := kwargs.pop("temperature", None)) is not None and legacy and not effort:
+    record = capabilities("anthropic", kwargs["model"])
+    # The SDK stream() has no temperature parameter. Models that accept it take it via extra_body when
+    # not thinking; thinking rejects it, so it is dropped there.
+    if (temperature := kwargs.pop("temperature", None)) is not None and record["temperature"] and not effort:
         kwargs["extra_body"] = {**(kwargs.get("extra_body") or {}), "temperature": temperature}
     if not effort:
         return kwargs
-    if legacy:
+    if record["reasoning"]["format"] == "budget":
         budget = LEGACY_EFFORT_BUDGETS[effort]
         kwargs["max_tokens"] = max(max_tokens, budget + DEFAULT_MAX_TOKENS)
         kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
@@ -47,8 +48,7 @@ def apply_thinking(kwargs: dict, effort: str, max_tokens: int) -> dict:
 
 
 def takes_reasoning(provider: str, model: str) -> bool:
-    prefixes = PROVIDERS[provider].get("reasoning_prefixes")
-    return model.startswith(prefixes) if prefixes else True
+    return capabilities(provider, model)["reasoning"]["format"] != "none"
 
 
 def join_system(system: str | list[str] | None) -> str | None:
@@ -67,17 +67,24 @@ def anthropic_system(system: str | list[str] | None) -> str | list[dict] | None:
 
 
 def chat_completions_kwargs(
-    model: str, messages: list[dict], system: str | list[str] | None, max_tokens: int, temperature: float | None = None
+    model: str,
+    messages: list[dict],
+    system: str | list[str] | None,
+    max_tokens: int,
+    temperature: float | None = None,
+    app_tools: list[ConversaTool] | None = None,
 ) -> dict:
     if system:
         messages = [{"role": "system", "content": join_system(system)}, *messages]
     kwargs = {"model": model, "messages": messages, "max_tokens": max_tokens}
     if temperature is not None:
         kwargs["temperature"] = temperature
+    if app_tools:
+        kwargs["tools"] = chat_completions_tools(app_tools)
     return kwargs
 
 
-def anthropic_frame(event: object) -> dict | None:
+def anthropic_frame(event: Any) -> dict | None:
     if event.type == "content_block_delta":
         if event.delta.type == "text_delta":
             return {"text": event.delta.text}
@@ -170,7 +177,7 @@ def responses_usage(event: object) -> dict | None:
     return responses_usage_from(usage) if usage else None
 
 
-def chat_completion_frames(chunk: object) -> list[dict]:
+def chat_completion_frames(chunk: Any) -> list[dict]:
     if not chunk.choices:
         return []
     delta = chunk.choices[0].delta
@@ -215,7 +222,7 @@ async def _anthropic_stream(
     apply_thinking(kwargs, effort, max_tokens)
     if system:
         kwargs["system"] = anthropic_system(system)
-    if tools := _anthropic_request_tools(entry, app_tools, hosted_search, hosted_fetch):
+    if tools := _anthropic_request_tools(provider, model, app_tools, hosted_search, hosted_fetch):
         kwargs["tools"] = tools
         if any(t.get("name") == "web_fetch" for t in tools) and entry.get("fetch_beta"):
             kwargs["extra_headers"] = {"anthropic-beta": entry["fetch_beta"]}
@@ -282,15 +289,16 @@ def responses_kwargs(
     }
     if system:
         kwargs["instructions"] = join_system(system)
-    if takes_reasoning(provider, model):
+    record = capabilities(provider, model)
+    if record["reasoning"]["format"] != "none":
         if effort:
             kwargs["reasoning"] = {"effort": effort, "summary": "auto"}
             kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
-        elif provider == "deepseek":
-            kwargs["reasoning"] = {"effort": "none"}
+        elif record["reasoning_off"]:
+            kwargs["reasoning"] = record["reasoning_off"]
     else:
         kwargs["temperature"] = temperature
-    if tools := responses_request_tools(PROVIDERS[provider], app_tools, hosted_search):
+    if tools := responses_request_tools(provider, model, app_tools, hosted_search):
         kwargs["tools"] = tools
     return kwargs
 
@@ -366,19 +374,24 @@ async def _chat_completions_stream(
     max_tokens: int,
     _effort: str,
     temperature: float,
+    app_tools: list[ConversaTool] | None = None,
     **_kwargs,
 ) -> AsyncIterator[dict]:
-    kwargs = chat_completions_kwargs(model, openai_messages(messages, False), system, max_tokens, temperature)
+    kwargs = chat_completions_kwargs(
+        model, openai_messages(messages, False), system, max_tokens, temperature, app_tools
+    )
     kwargs["stream_options"] = {"include_usage": True}
     stream = await CLIENTS[provider].chat.completions.create(stream=True, **kwargs)
+    deltas = _ChatCompletionsToolDeltas()
     response = None
     failure = None
     try:
         async for chunk in stream:
+            deltas.add(chunk)
             choices = field(chunk, "choices")
             reason = field(choices[0], "finish_reason") if isinstance(choices, list) and choices else None
             if reason is not None:
-                response = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason)])
+                response = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason, message=deltas.message())])
                 if reason == "content_filter":
                     failure = error_frame("provider_error", code="provider_error")
             if usage := chat_completion_usage(chunk):
@@ -394,7 +407,7 @@ async def _chat_completions_stream(
     elif response is None:
         yield error_frame("provider_error", code="provider_error")
     else:
-        yield {"_response": response, "_tool_calls": []}
+        yield {"_response": response, "_tool_calls": deltas.parsed()}
 
 
 def complete_messages_kwargs(
@@ -411,12 +424,13 @@ def complete_messages_kwargs(
         kwargs = {"model": model, "input": openai_messages(messages, True), "max_output_tokens": max_tokens}
         if system:
             kwargs["instructions"] = join_system(system)
-        if takes_reasoning(provider, model):
+        record = capabilities(provider, model)
+        if record["reasoning"]["format"] != "none":
             if effort:
                 kwargs["reasoning"] = {"effort": effort}
                 kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
-            elif provider == "deepseek":
-                kwargs["reasoning"] = {"effort": "none"}
+            elif record["reasoning_off"]:
+                kwargs["reasoning"] = record["reasoning_off"]
         return kwargs
     return chat_completions_kwargs(model, openai_messages(messages, False), system, max_tokens)
 
@@ -445,7 +459,7 @@ async def complete(
     prompt: str,
     max_tokens: int = 2048,
     effort: str = "",
-    spend: object | None = None,
+    spend: Any | None = None,
 ) -> str:
     provider, model = resolve_model(model_id)
     entry = PROVIDERS[provider]
@@ -472,11 +486,13 @@ async def complete(
         kwargs = {"model": model, "input": prompt, "max_output_tokens": max_tokens}
         if system:
             kwargs["instructions"] = join_system(system)
-        if effort and takes_reasoning(provider, model):
-            kwargs["reasoning"] = {"effort": effort}
-            kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
-        elif provider == "deepseek":
-            kwargs["reasoning"] = {"effort": "none"}
+        record = capabilities(provider, model)
+        if record["reasoning"]["format"] != "none":
+            if effort:
+                kwargs["reasoning"] = {"effort": effort}
+                kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
+            elif record["reasoning_off"]:
+                kwargs["reasoning"] = record["reasoning_off"]
         response = await api.responses.create(**kwargs)
         if spend and response.usage:
             usage = responses_usage_from(response.usage)

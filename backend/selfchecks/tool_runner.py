@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 import providers.chat as chat
 import providers.dialects as dialects
-from providers.tool_use import hosted_artifacts
+from providers.tool_use import anthropic_tools, hosted_artifacts, responses_tools
 from tools import ConversaTool, ToolArguments, ToolCall, ToolFailed, ToolOutput, ToolRejected, ToolUnavailable
 
 
@@ -143,7 +143,7 @@ async def check_anthropic() -> None:
     with mock_client("anthropic", client):
         frames = await collect(chat.stream_chat("anthropic", "claude-sonnet-5", [{"role": "user", "content": "go"}], None, 32, "", 1.0, [tool]))
     assert executed == [2], executed
-    assert client.messages.requests[0]["tools"] == dialects.anthropic_tools([tool]), client.messages.requests[0]
+    assert client.messages.requests[0]["tools"] == anthropic_tools([tool]), client.messages.requests[0]
     assert not any(item.get("type", "").startswith("web_") for item in client.messages.requests[0]["tools"]), client.messages.requests[0]
     result = client.messages.requests[1]["messages"][-1]["content"][0]
     assert result == {"type": "tool_result", "tool_use_id": "a-1", "content": '{"private":2}'}, result
@@ -166,7 +166,7 @@ async def check_invalid_arguments_and_budget() -> None:
         frames = await collect(chat.stream_chat("anthropic", "claude-sonnet-5", [{"role": "user", "content": "go"}], None, 32, "", 1.0, [tool]))
     result = client.messages.requests[1]["messages"][-1]["content"][0]
     assert executed == [] and '"invalid_arguments"' in result["content"], (executed, result)
-    assert client.messages.requests[1]["tools"] == dialects.anthropic_tools([tool]), client.messages.requests[1]
+    assert client.messages.requests[1]["tools"] == anthropic_tools([tool]), client.messages.requests[1]
     assert [frame["tool"]["status"] for frame in frames if "tool" in frame] == ["running", "error"], frames
 
     executed = []
@@ -266,7 +266,7 @@ async def check_call_failure_keeps_tools() -> None:
     call = [{"type": "tool_use", "id": "failed", "name": "lookup", "input": {"count": 1}}]
     with mock_client("anthropic", anthropic_pair(call, "recovered")) as client:
         frames = await collect(chat.stream_chat("anthropic", "claude-sonnet-5", [{"role": "user", "content": "go"}], None, 32, "", 1.0, [failed_tool]))
-    assert client.messages.requests[1]["tools"] == dialects.anthropic_tools([failed_tool]), client.messages.requests[1]
+    assert client.messages.requests[1]["tools"] == anthropic_tools([failed_tool]), client.messages.requests[1]
     assert any((frame.get("tool", {}).get("trace") or {}).get("code") == "tool_error" for frame in frames), frames
     assert {"text": "recovered"} in frames, frames
 
@@ -299,7 +299,7 @@ async def check_responses() -> None:
     with mock_client("openai", client):
         frames = await collect(chat.stream_chat("openai", "gpt-5.6-sol", [{"role": "user", "content": "go"}], None, 32, "", 1.0, [tool]))
     assert executed == [3], executed
-    assert client.requests[0]["tools"] == dialects.responses_tools([tool]), client.requests[0]
+    assert client.requests[0]["tools"] == responses_tools([tool]), client.requests[0]
     followup = client.requests[1]["input"]
     assert followup[-1] == {"type": "function_call_output", "call_id": "r-1", "output": '{"private":3}'}, followup
     assert any(item.get("type") == "reasoning" and item.get("encrypted_content") == "state" for item in followup), followup

@@ -2,12 +2,15 @@
 
 import json
 import time
+from typing import Any
 
 from tools import ConversaTool, ToolCall, ToolResult
 from tools.web import ARTIFACT_FRESH_SECONDS
 
+from .registry import capabilities
 
-def field(obj: object, name: str) -> object | None:
+
+def field(obj: object, name: str) -> Any:
     return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
 
 
@@ -22,6 +25,16 @@ def anthropic_tools(tools: list[ConversaTool]) -> list[dict]:
 def responses_tools(tools: list[ConversaTool]) -> list[dict]:
     return [
         {"type": "function", "name": tool.name, "description": tool.description, "parameters": tool_schema(tool)}
+        for tool in tools
+    ]
+
+
+def chat_completions_tools(tools: list[ConversaTool]) -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "function": {"name": tool.name, "description": tool.description, "parameters": tool_schema(tool)},
+        }
         for tool in tools
     ]
 
@@ -131,29 +144,77 @@ class _ResponsesToolDeltas:
         return [call for key in self.order if (call := _tool_call(self.calls[key]))]
 
 
+class _ChatCompletionsToolDeltas:
+    def __init__(self):
+        self.calls: dict[int, dict] = {}
+        self.content = ""
+
+    def add(self, chunk: object) -> None:
+        choices = field(chunk, "choices")
+        if not isinstance(choices, list) or not choices:
+            return
+        delta = field(choices[0], "delta")
+        if (content := field(delta, "content")) and isinstance(content, str):
+            self.content += content
+        calls = field(delta, "tool_calls")
+        if not isinstance(calls, list):
+            return
+        for call in calls:
+            raw_index = field(call, "index")
+            index = raw_index if isinstance(raw_index, int) else 0
+            state = self.calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+            function = field(call, "function")
+            if call_id := field(call, "id"):
+                state["id"] = call_id
+            if name := field(function, "name"):
+                state["name"] = name
+            if arguments := field(function, "arguments"):
+                state["arguments"] += arguments
+
+    def parsed(self) -> list[ToolCall]:
+        return [call for state in self.calls.values() if (call := _tool_call(state))]
+
+    def message(self) -> dict:
+        message: dict[str, object] = {"role": "assistant", "content": self.content}
+        if self.calls:
+            message["tool_calls"] = [
+                {
+                    "id": state["id"],
+                    "type": "function",
+                    "function": {"name": state["name"], "arguments": state["arguments"]},
+                }
+                for state in self.calls.values()
+            ]
+        return message
+
+
 def _anthropic_request_tools(
-    entry: dict,
+    provider: str,
+    model: str,
     app_tools: list[ConversaTool] | None = None,
     hosted_search: bool = False,
     hosted_fetch: bool = False,
 ) -> list[dict]:
+    record = capabilities(provider, model)
     tools = anthropic_tools(app_tools) if app_tools else []
     app_names = {tool.name for tool in app_tools} if app_tools else set()
-    if hosted_search and "search_web" not in app_names and entry.get("search_tool"):
-        tools.append({"type": entry["search_tool"], "name": "web_search", "max_uses": 5})
-    if hosted_fetch and "fetch_url" not in app_names and entry.get("fetch_tool"):
-        tools.append({"type": entry["fetch_tool"], "name": "web_fetch", "max_uses": 5})
+    if hosted_search and "search_web" not in app_names and record["hosted_search"]:
+        tools.append({"type": record["hosted_search"], "name": "web_search", "max_uses": 5})
+    if hosted_fetch and "fetch_url" not in app_names and record["hosted_fetch"]:
+        tools.append({"type": record["hosted_fetch"], "name": "web_fetch", "max_uses": 5})
     return tools
 
 
 def responses_request_tools(
-    entry: dict,
+    provider: str,
+    model: str,
     app_tools: list[ConversaTool] | None = None,
     hosted_search: bool = False,
 ) -> list[dict]:
+    record = capabilities(provider, model)
     tools = responses_tools(app_tools) if app_tools else []
     app_names = {tool.name for tool in app_tools} if app_tools else set()
-    search_tool = entry.get("search_tool")
+    search_tool = record["hosted_search"]
     if hosted_search and "search_web" not in app_names and search_tool:
         tools.append({"type": search_tool})
     return tools
@@ -170,7 +231,7 @@ def _response_items(response: object) -> list[dict]:
     return [_as_dict(item) or item for item in field(response, "output") or []]
 
 
-def _anthropic_followup(messages: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
+def _anthropic_continuation(messages: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
     return [
         *messages,
         {"role": "assistant", "content": field(response, "content")},
@@ -263,7 +324,17 @@ def hosted_artifacts(dialect: str, response: object) -> list[dict]:
     return [_artifact_frame(artifact) for artifact in artifacts]
 
 
-def _responses_followup(input_items: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
+def _chat_completions_continuation(messages: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
+    choices = field(response, "choices") or []
+    assistant = field(choices[0], "message")
+    return [
+        *messages,
+        assistant,
+        *[{"role": "tool", "tool_call_id": result.call_id, "content": result.content} for result in results],
+    ]
+
+
+def _responses_continuation(input_items: list[dict], response: object, results: list[ToolResult]) -> list[dict]:
     return [
         *input_items,
         *_response_items(response),

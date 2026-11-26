@@ -80,7 +80,7 @@ async def _resilience_checks():
         return [{"title": "hosted", "url": "https://hosted.example/result"}]
 
     app_search.search = paid_out_search
-    g._hosted_finder = lambda provider: hosted
+    g._hosted_finder = lambda provider, model: hosted
     try:
         hits = await g.search("q", "claude-sonnet-5")
     finally:

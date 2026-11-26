@@ -8,8 +8,8 @@ from tools import ConversaTool
 from tools.runner import DEFAULT_MAX_CALLS, DEFAULT_MAX_ROUNDS, ToolRunner, error_result, tool_frame
 
 from .dialects import _anthropic_stream, _chat_completions_stream, _responses_stream, openai_messages
-from .registry import PROVIDERS, cost, join_model
-from .tool_use import _anthropic_followup, _responses_followup, hosted_artifacts
+from .registry import PROVIDERS, capabilities, cost, join_model
+from .tool_use import _anthropic_continuation, _chat_completions_continuation, _responses_continuation, hosted_artifacts
 
 _DIALECT_STREAMS = {
     "anthropic": _anthropic_stream,
@@ -79,7 +79,7 @@ async def stream_chat(
 ) -> AsyncIterator[dict]:
     """Stream a chat turn, executing app tools only for tool-capable dialects."""
     dialect = PROVIDERS[provider]["dialect"]
-    supports_tools = dialect in ("anthropic", "responses")
+    supports_tools = capabilities(provider, model)["tools"]
     selected_tools = {tool.name: tool for tool in (tools or [])} if supports_tools else {}
     search_selected = "search_web" in selected_tools
     fetch_selected = "fetch_url" in selected_tools
@@ -151,9 +151,11 @@ async def stream_chat(
             for frame in frames:
                 yield frame
             if dialect == "anthropic":
-                working_messages = _anthropic_followup(working_messages, response, results)
+                working_messages = _anthropic_continuation(working_messages, response, results)
+            elif dialect == "chat_completions":
+                working_messages = _chat_completions_continuation(working_messages, response, results)
             else:
-                input_items = _responses_followup(input_items or [], response, results)
+                input_items = _responses_continuation(input_items or [], response, results)
 
             if budget_exhausted:
                 active_tools.clear()

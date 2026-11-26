@@ -1,13 +1,14 @@
 // Run: node src/selfchecks/store.selfcheck.js.
 import 'fake-indexeddb/auto'
 import assert from 'node:assert'
-import { activePane, activeRunOf, attachedDocs, conversations, createConversation, createDoc, createFromTemplate, createRun, createWorkspace, deleteConversation, deleteDoc, deleteWorkspace, docsOf, downloadExport, exportData, finishRun, globalSettings, images, importData, initStore, modelSupportsCache, models, removeDocRef, resetGlobalSettings, restoreData, runById, saveAsTemplate, selectConversation, setGlobalSettings, snapshotInfo, undoDocRevision, updateDocText, workspaceOf } from '../state/store.js'
+import { activePane, activeRunOf, attachedDocs, conversations, createConversation, createDoc, createFromTemplate, createRun, createWorkspace, deleteConversation, deleteDoc, deleteWorkspace, docsOf, downloadExport, exportData, finishRun, globalSettings, images, importData, initStore, modelEffortLevels, modelSupportsCache, modelSupportsTools, modelSupportsVision, models, removeDocRef, resetGlobalSettings, restoreData, runById, saveAsTemplate, selectConversation, setGlobalSettings, snapshotInfo, undoDocRevision, updateDocText, workspaceOf } from '../state/store.js'
 import { setCardOverride } from '../prompt/cardMutations.js'
 // recordUsage/usageDays operate on in-memory state; only snapshots are read back from the tables.
 import { recordUsage, usageDays } from '../state/usage.js'
 import { SNAPSHOT_VERSION, exportLastSaved } from '../state/snapshot.js'
 import { dismiss, notifications } from '../utils/notify.js'
 import { db, SCHEMA_VERSION } from '../state/db.js'
+import { EFFORT_LEVELS } from '../state/settings.js'
 
 // The whole file runs table-backed: everything mutates through the flush and the async export reads the tables, exactly as the browser does after boot.
 await initStore()
@@ -232,6 +233,20 @@ models.value = [{ id: 'claude-opus-5', supports_cache: true }, { id: 'openai/gpt
 assert.equal(modelSupportsCache('claude-opus-5'), true)
 assert.equal(modelSupportsCache('openai/gpt-5.6'), false)
 assert.equal(modelSupportsCache('unknown/model'), true, 'a model missing from the cached list defaults to supported, not hidden')
+
+// Capability accessors read the shipped record; a missing field or id falls back to the permissive default.
+const reasonerLevels = ['low', 'high']
+models.value = [...models.value,
+  { id: 'cap/reasoner', effort_levels: reasonerLevels, vision: true, tools: true },
+  { id: 'cap/plain', effort_levels: [], vision: false, tools: false }]
+assert.deepEqual(modelEffortLevels('cap/reasoner'), ['', ...reasonerLevels], 'effort options are off plus the model levels')
+assert.deepEqual(modelEffortLevels('cap/plain'), [''], 'a model with no reasoning offers only off')
+assert.deepEqual(modelEffortLevels('cap/absent'), EFFORT_LEVELS, 'a stale entry falls back to the full set, not a hidden control')
+assert.equal(modelSupportsVision('cap/reasoner'), true)
+assert.equal(modelSupportsVision('cap/plain'), false)
+assert.equal(modelSupportsVision('cap/absent'), true, 'missing vision defaults to supported')
+assert.equal(modelSupportsTools('cap/plain'), false)
+assert.equal(modelSupportsTools('cap/absent'), true, 'missing tools defaults to supported')
 
 // --- Research turns ---
 // A research send links conversation, messages, and run; the final frame lands the report as a doc and folds spend once.

@@ -29,7 +29,7 @@ The browser owns conversations, templates, workspaces, documents, images, resear
 | `POST` | `/api/login` | Exchanges `APP_PASSWORD` for a signed token. |
 | `POST` | `/api/refresh` | Replaces a valid token. |
 | `GET` | `/api/settings` | Returns global defaults and configuration errors. |
-| `GET` | `/api/models` | Returns configured models as `{id, label, provider, supports_cache}`. |
+| `GET` | `/api/models` | Returns configured models as `{id, label, provider, supports_cache, effort_levels, vision, tools}`. |
 | `POST` | `/api/chat` | Starts or attaches to a browser-named chat turn and streams its frames. |
 | `GET` | `/api/chat/{turn_id}/stream` | Replays a chat turn and continues with live frames. |
 | `DELETE` | `/api/chat/{turn_id}` | Cancels and forgets a chat turn, or acknowledges a collected reply. |
@@ -49,15 +49,15 @@ The browser owns conversations, templates, workspaces, documents, images, resear
 
 | Module | Responsibility |
 |--------|----------------|
-| `backend/providers/registry.py` | Combines provider definitions, resolves model ids, creates clients, and prices calls. |
+| `backend/providers/registry.py` | Combines provider definitions, resolves model ids and per-model capabilities, creates clients, and prices calls. |
 | `backend/providers/dialects.py` | Builds provider requests and maps provider events to conversa frames. |
 | `backend/providers/chat.py` | Runs the provider-neutral tool loop and aggregates usage. |
 | `backend/providers/tool_use.py` | Translates provider tool calls and results, including hosted-tool evidence. |
 | `backend/providers/anthropic.py`, `openai.py`, `deepseek.py`, `compatible.py` | Provider definitions and model-specific capabilities. |
 
-Model ids use `provider/model`. Bare ids resolve to Anthropic for saved-data and environment compatibility; `MODELS` adds operator-supplied ids. Provider definitions export `PROVIDER` and are imported explicitly by `registry.py`. An existing dialect needs no new protocol adapter. A new wire protocol needs a stream adapter and a `complete()` branch in `dialects.py`.
+Model ids use `provider/model`. Bare ids resolve to Anthropic for saved-data and environment compatibility; `MODELS` adds operator-supplied ids; an entry may end in `@target` to copy a known model's record and price or to apply capability profiles. Provider definitions export `PROVIDER` and are imported explicitly by `registry.py`. An existing dialect needs no new protocol adapter. A new wire protocol needs a stream adapter and a `complete()` branch in `dialects.py`.
 
-`anthropic.py` owns the pre-4.6 model list and thinking-budget compatibility. `registry.py` owns per-model pricing and the unpriced fallback. Keep provider-specific request and event details with the dialect implementation and its selfchecks.
+Each provider module declares `CAPABILITIES`: provider defaults, id-prefix families, and exact-model overrides. `registry.capabilities(provider, model)` merges them in that order into one record: reasoning format and levels, the no-effort reasoning value, temperature, app tools, hosted search and fetch, vision, and prompt caching. The dialect drivers read the record instead of branching on provider or model name. `registry.py` owns per-model pricing and the unpriced fallback. A provider module may export a pricing function that `cost()` applies in place of the flat token rate. Keep provider-specific request and event details with the dialect implementation and its selfchecks.
 
 ### Tools and fetching
 
