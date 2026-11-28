@@ -96,7 +96,8 @@
     "off": "Disattivato",
     "low": "Basso",
     "medium": "Medio",
-    "high": "Alto"
+    "high": "Alto",
+    "max": "Massimo"
   },
   "cards": {
     "help": "Attivatori: virgola = O, & = E (\"drago & rosso, viverna\" si attiva con viverna oppure con drago e rosso insieme).",

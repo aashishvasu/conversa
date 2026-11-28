@@ -96,7 +96,8 @@
     "off": "Desactivado",
     "low": "Bajo",
     "medium": "Medio",
-    "high": "Alto"
+    "high": "Alto",
+    "max": "Máximo"
   },
   "cards": {
     "help": "Activadores: coma = O, & = Y (\"dragón & rojo, sierpe\" se activa con sierpe o con dragón y rojo juntos).",

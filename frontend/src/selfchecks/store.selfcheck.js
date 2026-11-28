@@ -8,7 +8,7 @@ import { recordUsage, usageDays } from '../state/usage.js'
 import { SNAPSHOT_VERSION, exportLastSaved } from '../state/snapshot.js'
 import { dismiss, notifications } from '../utils/notify.js'
 import { db, SCHEMA_VERSION } from '../state/db.js'
-import { EFFORT_LEVELS } from '../state/settings.js'
+import { EFFORT_LEVELS, clampEffort } from '../state/settings.js'
 
 // The whole file runs table-backed: everything mutates through the flush and the async export reads the tables, exactly as the browser does after boot.
 await initStore()
@@ -242,6 +242,11 @@ models.value = [...models.value,
 assert.deepEqual(modelEffortLevels('cap/reasoner'), ['', ...reasonerLevels], 'effort options are off plus the model levels')
 assert.deepEqual(modelEffortLevels('cap/plain'), [''], 'a model with no reasoning offers only off')
 assert.deepEqual(modelEffortLevels('cap/absent'), EFFORT_LEVELS, 'a stale entry falls back to the full set, not a hidden control')
+assert.equal(clampEffort(EFFORT_LEVELS, 'max'), 'max', 'max is accepted when it is in the supported levels')
+assert.equal(clampEffort(EFFORT_LEVELS, ''), '', 'off stays off')
+assert.equal(clampEffort(EFFORT_LEVELS, 'low'), 'low', 'low stays low')
+assert.equal(clampEffort(['low', 'high'], 'max'), 'high', 'max clamps to the highest supported level')
+assert.equal(clampEffort(['low', 'high'], 'ultra'), 'low', 'an unknown level ranks below all, so the lowest supported wins')
 assert.equal(modelSupportsVision('cap/reasoner'), true)
 assert.equal(modelSupportsVision('cap/plain'), false)
 assert.equal(modelSupportsVision('cap/absent'), true, 'missing vision defaults to supported')

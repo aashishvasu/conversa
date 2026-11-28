@@ -77,7 +77,7 @@ legacy_cold = apply_thinking(request("claude-haiku-4-5", 0.3), "", 4096)
 assert legacy_cold["extra_body"] == {"temperature": 0.3} and "temperature" not in legacy_cold, legacy_cold
 assert "extra_body" not in apply_thinking(request("claude-haiku-4-5", 0.3), "medium", 4096)
 assert "output_config" in apply_thinking(request("claude-future-9"), "low", 4096)
-assert set(EFFORT_VALUES) == set(LEGACY_EFFORT_BUDGETS), EFFORT_VALUES
+assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == set(LEGACY_EFFORT_BUDGETS)
 
 assert split_model("claude-opus-5") == ("anthropic", "claude-opus-5")
 assert split_model("openai/gpt-5.6") == ("openai", "gpt-5.6")
@@ -127,12 +127,20 @@ assert gpt4o["reasoning"]["format"] == "none" and gpt4o["temperature"], gpt4o
 sol = capabilities("openai", "gpt-5.6-sol")
 assert sol["reasoning"]["format"] == "effort" and not sol["temperature"], sol
 assert set(sol["reasoning"]["levels"]) == set(EFFORT_VALUES), sol
+# gpt-5.5 and gpt-5-mini reject max; gpt-6 accepts it. Anthropic adaptive models take max, legacy budget models do not.
+assert set(capabilities("openai", "gpt-5.5")["reasoning"]["levels"]) == {"low", "medium", "high"}
+assert set(capabilities("openai", "gpt-6-astra")["reasoning"]["levels"]) == set(EFFORT_VALUES)
+assert set(capabilities("anthropic", "claude-opus-5")["reasoning"]["levels"]) == set(EFFORT_VALUES)
+assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == {"low", "medium", "high"}
+assert capabilities("deepseek", "deepseek-v4-pro")["reasoning"]["levels"] == ("low", "high", "max")
 assert not gpt4o["reasoning"]["levels"], gpt4o
 gpt4o_resp = responses_kwargs("openai", "gpt-4o", [], None, 20, "", 0.7)
 assert gpt4o_resp["temperature"] == 0.7 and "reasoning" not in gpt4o_resp, gpt4o_resp
 v4pro_tools = responses_request_tools("deepseek", "deepseek-v4-pro", None, hosted_search=True)
 assert v4pro_tools == [{"type": capabilities("deepseek", "deepseek-v4-pro")["hosted_search"]}], v4pro_tools
-assert responses_request_tools("deepseek", "deepseek-flash", None, hosted_search=True) == [], "flash emits no hosted tool"
+assert responses_request_tools("deepseek", "deepseek-flash", None, hosted_search=True) == [], (
+    "flash emits no hosted tool"
+)
 
 # clamp_effort coerces a requested effort onto the model's levels; the frontend clampEffort mirrors it.
 assert clamp_effort(EFFORT_VALUES, "") == "", "off passes through"
@@ -140,6 +148,9 @@ assert clamp_effort((), "high") == "", "a model with no levels degrades to off"
 assert clamp_effort(("low", "high"), "high") == "high", "a supported level is unchanged"
 assert clamp_effort(("low",), "high") == "low", "an unsupported level drops to the highest at or below it"
 assert clamp_effort(("medium", "high"), "low") == "medium", "with none at or below, the lowest supported wins"
+assert clamp_effort(("low", "high", "max"), "max") == "max", "max passes through when supported"
+assert clamp_effort(("low", "high"), "max") == "high", "max drops to high when the model lacks it"
+assert clamp_effort(("low", "high", "max"), "medium") == "low", "medium drops to low on a low/high/max model"
 
 blocks = anthropic_system(["stable", "volatile"])
 assert blocks == [

@@ -1,6 +1,6 @@
 """DeepSeek through its Responses API, with reasoning on every listed model and image input on flash."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # USD per million tokens, input then output, peak-hours cache-miss rate. Update when published rates change.
 # price() halves both rates off-peak. The cache-hit discount (roughly 3-5% of this rate) is still unmodelled.
@@ -11,7 +11,8 @@ PRICES = {
 
 CAPABILITIES = {
     "default": {
-        "reasoning": {"format": "effort"},
+        # DeepSeek's effort values are none/low/high/max; medium maps to high, so it is not surfaced.
+        "reasoning": {"format": "effort", "levels": ("low", "high", "max")},
         "reasoning_off": {"effort": "none"},
         "temperature": False,
         "tools": True,
@@ -28,7 +29,7 @@ CAPABILITIES = {
 
 def _is_peak(when: datetime) -> bool:
     """Peak hours are 01:00-04:00 and 06:00-10:00 UTC on weekdays; Chinese public holidays are not modelled."""
-    when = when.astimezone(timezone.utc)
+    when = when.astimezone(UTC)
     if when.weekday() >= 5:
         return False
     return 1 <= when.hour < 4 or 6 <= when.hour < 10

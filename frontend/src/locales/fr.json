@@ -96,7 +96,8 @@
     "off": "Désactivé",
     "low": "Faible",
     "medium": "Moyen",
-    "high": "Élevé"
+    "high": "Élevé",
+    "max": "Maximum"
   },
   "cards": {
     "help": "Déclencheurs : virgule = OU, & = ET (« dragon & rouge, vouivre » réagit à vouivre ou à dragon et rouge ensemble).",
