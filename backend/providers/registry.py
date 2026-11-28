@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 from .anthropic import PROVIDER as ANTHROPIC
 from .compatible import PROVIDER as COMPATIBLE
 from .deepseek import PROVIDER as DEEPSEEK
+from .hyper import PROVIDER as HYPER
 from .openai import PROVIDER as OPENAI
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-5")
@@ -33,6 +34,7 @@ PROVIDERS = {
     "anthropic": ANTHROPIC,
     "compatible": COMPATIBLE,
     "deepseek": DEEPSEEK,
+    "hyper": HYPER,
     "openai": OPENAI,
 }
 

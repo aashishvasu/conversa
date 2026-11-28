@@ -53,7 +53,7 @@ The browser owns conversations, templates, workspaces, documents, images, resear
 | `backend/providers/dialects.py` | Builds provider requests and maps provider events to conversa frames. |
 | `backend/providers/chat.py` | Runs the provider-neutral tool loop and aggregates usage. |
 | `backend/providers/tool_use.py` | Translates provider tool calls and results, including hosted-tool evidence. |
-| `backend/providers/anthropic.py`, `openai.py`, `deepseek.py`, `compatible.py` | Provider definitions and model-specific capabilities. |
+| `backend/providers/anthropic.py`, `openai.py`, `deepseek.py`, `hyper.py`, `compatible.py` | Provider definitions and model-specific capabilities. |
 
 Model ids use `provider/model`. Bare ids resolve to Anthropic for saved-data and environment compatibility; `MODELS` adds operator-supplied ids; an entry may end in `@target` to copy a known model's record and price or to apply capability profiles. Provider definitions export `PROVIDER` and are imported explicitly by `registry.py`. An existing dialect needs no new protocol adapter. A new wire protocol needs a stream adapter and a `complete()` branch in `dialects.py`.
 

@@ -6,7 +6,7 @@
 
 *The small, private, multi-provider chat assistant for **you.***
 
-**Multiple providers**: Conversa lets you chat with models from Anthropic, OpenAI, DeepSeek, and any other OpenAI completions API-compatible services in one place. Bring your own API key, choose a model, and keep your conversations in your browser, not the server.
+**Multiple providers**: Conversa lets you chat with models from Anthropic, OpenAI, DeepSeek, Hyper, and any other OpenAI completions API-compatible services in one place. Bring your own API key, choose a model, and keep your conversations in your browser, not the server.
 
 **Small != barebones**: Add images and documents, search the web, or ask for a research report. A reply or research run can keep going while your browser is closed, ready for you to pick up when you return.
 
@@ -95,6 +95,7 @@ Set environment variables on the backend container. The full list is in [Environ
 | `ANTHROPIC_API_KEY` | one provider | _(none)_ | Anthropic key. |
 | `OPENAI_API_KEY` | one provider | _(none)_ | OpenAI key. |
 | `DEEPSEEK_API_KEY` | one provider | _(none)_ | DeepSeek key. |
+| `HYPER_API_KEY` | one provider | _(none)_ | Hyper key. |
 | `APP_PASSWORD` | yes | _(none)_ | Password used to log in. |
 | `EXA_API_KEY` | no | _(none)_ | Exa key for web search. |
 | `DEFAULT_MODEL` | no | `claude-sonnet-5` | Model new conversations start with. |
