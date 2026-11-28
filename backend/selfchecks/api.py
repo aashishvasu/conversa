@@ -373,6 +373,20 @@ async def detached_checks() -> None:
         raise AssertionError("invalid effort accepted")
     assert await not_found("t-invalid")
 
+    # "max" is accepted as a valid effort level.
+    try:
+        await chat_api.chat(turn("t-max-effort", effort="max"))
+    except HTTPException as error:
+        raise AssertionError(f"max effort rejected: {error}") from error
+
+    # Unknown effort levels are rejected.
+    try:
+        await chat_api.chat(turn("t-unknown-effort", effort="ultra"))
+    except HTTPException as error:
+        assert error.status_code == 400
+    else:
+        raise AssertionError("unknown effort level accepted")
+
 
 asyncio.run(detached_checks())
 

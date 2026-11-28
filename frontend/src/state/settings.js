@@ -53,9 +53,8 @@ export const TOOL_FIELDS = [
 
 // The one definition of the thinking-effort lever, rendered by the composer toolbar and both settings panels.
 // Values go to the API as output_config.effort, and the backend maps them to token budgets for pre-4.6 models.
-// Adding a level here (Anthropic also has 'xhigh' and 'max') surfaces it in all three places.
-// Values stored under the legacy thinking_budget key are ignored.
-export const EFFORT_LEVELS = ['', 'low', 'medium', 'high']
+// Adding a level here surfaces it in all three places. Anthropic also has 'xhigh' which remains unadded.
+export const EFFORT_LEVELS = ['', 'low', 'medium', 'high', 'max']
 
 // A per-owner override falls back to the global default per key.
 // `??` so an explicit false/0 override is respected; only null/undefined inherits.

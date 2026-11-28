@@ -59,7 +59,12 @@ CAPABILITIES = {
         "vision": True,
         "cache": True,
     },
-    "models": {mid: {"reasoning": {"format": "budget"}, "temperature": True} for mid in _LEGACY_IDS},
+    "models": {
+        **{
+            mid: {"reasoning": {"format": "budget", "levels": ("low", "medium", "high")}, "temperature": True}
+            for mid in _LEGACY_IDS
+        },
+    },
 }
 
 PROVIDER = {

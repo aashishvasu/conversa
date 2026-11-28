@@ -96,7 +96,8 @@
     "off": "Aus",
     "low": "Niedrig",
     "medium": "Mittel",
-    "high": "Hoch"
+    "high": "Hoch",
+    "max": "Maximal"
   },
   "cards": {
     "help": "Auslöser: Komma = ODER, & = UND (\"Drache & rot, Lindwurm\" reagiert auf Lindwurm oder auf Drache und rot zusammen).",

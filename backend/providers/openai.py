@@ -6,8 +6,7 @@ import os
 SEARCH_TOOL = os.environ.get("OPENAI_WEB_SEARCH_TOOL", "web_search")
 
 # Reasoning families take reasoning.effort and reject temperature; every other id receives temperature.
-_REASONING_FAMILIES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
-
+# gpt-6 and gpt-5.6 accept max (live-verified); gpt-5.5, gpt-5-mini, and the o-series stop at high.
 CAPABILITIES = {
     "default": {
         "reasoning": {"format": "none"},
@@ -16,7 +15,13 @@ CAPABILITIES = {
         "vision": True,
         "cache": False,
     },
-    "families": {p: {"reasoning": {"format": "effort"}, "temperature": False} for p in _REASONING_FAMILIES},
+    "families": {
+        **{p: {"reasoning": {"format": "effort"}, "temperature": False} for p in ("gpt-5.6", "gpt-6")},
+        **{
+            p: {"reasoning": {"format": "effort", "levels": ("low", "medium", "high")}, "temperature": False}
+            for p in ("gpt-5", "o1", "o3", "o4")
+        },
+    },
 }
 
 # USD per million tokens, input then output. Update when published rates change.

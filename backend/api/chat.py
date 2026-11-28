@@ -196,7 +196,7 @@ class ChatRequest(BaseModel):
     model: str | None = None
     temperature: float | None = None
     max_tokens: int | None = None
-    effort: str | None = None  # "" | low | medium | high; empty/None = thinking off
+    effort: str | None = None  # "" | low | medium | high | max; empty/None = thinking off
     allow_tools: bool = False
     enabled_tools: list[str] | None = None
     tool_max_rounds: int | None = None

@@ -96,7 +96,8 @@
     "off": "Off",
     "low": "Low",
     "medium": "Medium",
-    "high": "High"
+    "high": "High",
+    "max": "Max"
   },
   "cards": {
     "help": "Trigger phrases: comma = OR, & = AND (\"dragon & red, wyrm\" fires on wyrm, or on dragon and red together).",

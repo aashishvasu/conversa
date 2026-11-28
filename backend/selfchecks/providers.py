@@ -1,7 +1,7 @@
 """Selfcheck: python -m selfchecks.providers"""
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace as Obj
 
@@ -13,11 +13,11 @@ from providers import (
     anthropic_system,
     anthropic_usage,
     apply_thinking,
+    capabilities,
     chat_completion_frames,
     chat_completion_usage,
     chat_completions_kwargs,
     complete_messages_kwargs,
-    capabilities,
     cost,
     field,
     join_model,
@@ -49,9 +49,9 @@ from providers.registry import (
 from tools import DATETIME_TOOL, TOOL_REGISTRY
 
 # DeepSeek off-peak fixtures (UTC): a Wednesday inside a peak window, one outside it, and a Saturday.
-DS_PEAK = datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc)
-DS_OFFPEAK = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
-DS_WEEKEND = datetime(2026, 11, 28, 2, 0, tzinfo=timezone.utc)
+DS_PEAK = datetime(2026, 11, 25, 2, 0, tzinfo=UTC)
+DS_OFFPEAK = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+DS_WEEKEND = datetime(2026, 11, 28, 2, 0, tzinfo=UTC)
 
 
 def request(model: str, temperature: float = 1.0) -> dict:
@@ -77,7 +77,7 @@ legacy_cold = apply_thinking(request("claude-haiku-4-5", 0.3), "", 4096)
 assert legacy_cold["extra_body"] == {"temperature": 0.3} and "temperature" not in legacy_cold, legacy_cold
 assert "extra_body" not in apply_thinking(request("claude-haiku-4-5", 0.3), "medium", 4096)
 assert "output_config" in apply_thinking(request("claude-future-9"), "low", 4096)
-assert set(EFFORT_VALUES) == set(LEGACY_EFFORT_BUDGETS), EFFORT_VALUES
+assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == set(LEGACY_EFFORT_BUDGETS)
 
 assert split_model("claude-opus-5") == ("anthropic", "claude-opus-5")
 assert split_model("openai/gpt-5.6") == ("openai", "gpt-5.6")
@@ -94,7 +94,7 @@ assert not parse_models("nosuch/model")[0]["supports_cache"], "an unknown provid
 # read a key the user was never told to set. CLAUDE.md's provider checklist requires the pairing.
 env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
 env_documented = set(re.findall(r"^([A-Z0-9_]+)=", env_example, re.MULTILINE))
-assert set(PROVIDERS) >= {"anthropic", "compatible", "deepseek", "openai"}, PROVIDERS
+assert set(PROVIDERS) >= {"anthropic", "compatible", "deepseek", "openai", "hyper"}, PROVIDERS
 for name, entry in PROVIDERS.items():
     assert entry["dialect"] in DIALECTS and entry["key_env"] and "models" in entry, name
     assert entry.get("base_url") or name in ("anthropic", "compatible", "openai"), name
@@ -107,7 +107,10 @@ for name, entry in PROVIDERS.items():
 assert parse_models(PROVIDERS["compatible"]["models"]) == [], PROVIDERS["compatible"]["models"]
 deepseek_models = {model["id"] for model in parse_models(PROVIDERS["deepseek"]["models"])}
 assert deepseek_models, "deepseek provider has models"
-assert cost("deepseek", "deepseek-flash", 1_000_000, 0, when=DS_PEAK) == (PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0], True)
+assert cost("deepseek", "deepseek-flash", 1_000_000, 0, when=DS_PEAK) == (
+    PROVIDERS["deepseek"]["prices"]["deepseek-flash"][0],
+    True,
+)
 # DeepSeek's Responses web_search tool is v4-pro-only; flash ignores it. The record carries it per model.
 assert capabilities("deepseek", "deepseek-v4-pro")["hosted_search"], "v4-pro has hosted search"
 assert not capabilities("deepseek", "deepseek-flash")["hosted_search"], "flash has no hosted search"
@@ -127,12 +130,20 @@ assert gpt4o["reasoning"]["format"] == "none" and gpt4o["temperature"], gpt4o
 sol = capabilities("openai", "gpt-5.6-sol")
 assert sol["reasoning"]["format"] == "effort" and not sol["temperature"], sol
 assert set(sol["reasoning"]["levels"]) == set(EFFORT_VALUES), sol
+# gpt-5.5 and gpt-5-mini reject max; gpt-6 accepts it. Anthropic adaptive models take max, legacy budget models do not.
+assert set(capabilities("openai", "gpt-5.5")["reasoning"]["levels"]) == {"low", "medium", "high"}
+assert set(capabilities("openai", "gpt-6-astra")["reasoning"]["levels"]) == set(EFFORT_VALUES)
+assert set(capabilities("anthropic", "claude-opus-5")["reasoning"]["levels"]) == set(EFFORT_VALUES)
+assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == {"low", "medium", "high"}
+assert capabilities("deepseek", "deepseek-v4-pro")["reasoning"]["levels"] == ("low", "high", "max")
 assert not gpt4o["reasoning"]["levels"], gpt4o
 gpt4o_resp = responses_kwargs("openai", "gpt-4o", [], None, 20, "", 0.7)
 assert gpt4o_resp["temperature"] == 0.7 and "reasoning" not in gpt4o_resp, gpt4o_resp
 v4pro_tools = responses_request_tools("deepseek", "deepseek-v4-pro", None, hosted_search=True)
 assert v4pro_tools == [{"type": capabilities("deepseek", "deepseek-v4-pro")["hosted_search"]}], v4pro_tools
-assert responses_request_tools("deepseek", "deepseek-flash", None, hosted_search=True) == [], "flash emits no hosted tool"
+assert responses_request_tools("deepseek", "deepseek-flash", None, hosted_search=True) == [], (
+    "flash emits no hosted tool"
+)
 
 # clamp_effort coerces a requested effort onto the model's levels; the frontend clampEffort mirrors it.
 assert clamp_effort(EFFORT_VALUES, "") == "", "off passes through"
@@ -140,6 +151,9 @@ assert clamp_effort((), "high") == "", "a model with no levels degrades to off"
 assert clamp_effort(("low", "high"), "high") == "high", "a supported level is unchanged"
 assert clamp_effort(("low",), "high") == "low", "an unsupported level drops to the highest at or below it"
 assert clamp_effort(("medium", "high"), "low") == "medium", "with none at or below, the lowest supported wins"
+assert clamp_effort(("low", "high", "max"), "max") == "max", "max passes through when supported"
+assert clamp_effort(("low", "high"), "max") == "high", "max drops to high when the model lacks it"
+assert clamp_effort(("low", "high", "max"), "medium") == "low", "medium drops to low on a low/high/max model"
 
 blocks = anthropic_system(["stable", "volatile"])
 assert blocks == [
@@ -282,8 +296,12 @@ assert weekend_usd == peak_usd / 2, weekend_usd
 
 # @target in MODELS: a model copy takes its target's record and price; profiles union and inherit the rest.
 parse_models("openai/slice4-copy:Copy@gpt-6.2-sol")
-assert capabilities("openai", "slice4-copy") == capabilities("openai", "gpt-6.2-sol"), "a model copy equals its target's record"
-assert cost("openai", "slice4-copy", 1_000_000, 1_000_000) == cost("openai", "gpt-6.2-sol", 1_000_000, 1_000_000), "a model copy prices like its target"
+assert capabilities("openai", "slice4-copy") == capabilities("openai", "gpt-6.2-sol"), (
+    "a model copy equals its target's record"
+)
+assert cost("openai", "slice4-copy", 1_000_000, 1_000_000) == cost("openai", "gpt-6.2-sol", 1_000_000, 1_000_000), (
+    "a model copy prices like its target"
+)
 
 parse_models("openai/slice4-prof:Prof@tools+vision")
 prof = capabilities("openai", "slice4-prof")
@@ -293,7 +311,9 @@ assert prof["reasoning"] == unset["reasoning"] and prof["cache"] == unset["cache
 
 parse_models("openai/slice4-reason:Reason@reasoning")
 assert takes_reasoning("openai", "slice4-reason"), "the reasoning profile enables reasoning"
-assert capabilities("openai", "slice4-reason")["reasoning"]["levels"] == EFFORT_VALUES, "reasoning levels come from the exported constant"
+assert capabilities("openai", "slice4-reason")["reasoning"]["levels"] == EFFORT_VALUES, (
+    "reasoning levels come from the exported constant"
+)
 assert not capabilities("openai", "slice4-reason")["temperature"], "the reasoning profile drops temperature"
 
 parse_models("openai/slice4-bad:Bad@not-a-real-target")
@@ -393,5 +413,43 @@ assert len(colliding_responses) == 1 and colliding_responses[0].get("name") == "
 # Chat completions kwargs stays tool-free
 chat_kwargs = chat_completions_kwargs("some-model", [], None, 1000)
 assert "tools" not in chat_kwargs
+
+# Hyper provider: registered with dialect "responses"; PRICES keys match model ids from the models string.
+hyper_models = {split_model(model["id"])[1] for model in parse_models(PROVIDERS["hyper"]["models"])}
+assert hyper_models, "hyper provider has models"
+assert set(PROVIDERS["hyper"]["prices"].keys()) == hyper_models, "PRICES keys match model ids"
+
+# Every hyper model's capability record: reasoning levels subset of EFFORT_VALUES; effort-format models have non-empty levels.
+for model_id in hyper_models:
+    caps = capabilities("hyper", model_id)
+    assert set(caps["reasoning"]["levels"]).issubset(set(EFFORT_VALUES)), (model_id, caps["reasoning"]["levels"])
+    if caps["reasoning"]["format"] != "none":
+        assert caps["reasoning"]["levels"], (model_id, "effort-format model has empty levels")
+
+# responses_kwargs carries reasoning.effort "max" for deepseek-v4.1-flash-1017.
+resp = responses_kwargs("hyper", "deepseek-v4.1-flash-1017", [], None, 100, "max", 0.7)
+assert resp["reasoning"]["effort"] == "max", resp
+
+# qwen3.8-flash with effort "" carries reasoning {"effort": "none"}; qwen3.8-2.4t-a95b has no reasoning key; prism has no reasoning key at any effort.
+qwen_flash = responses_kwargs("hyper", "qwen3.8-flash", [], None, 20, "", 0.7)
+assert qwen_flash["reasoning"]["effort"] == "none", qwen_flash
+qwen_24t = responses_kwargs("hyper", "qwen3.8-2.4t-a95b", [], None, 20, "", 0.7)
+assert "reasoning" not in qwen_24t, qwen_24t
+prism_none = responses_kwargs("hyper", "prism", [], None, 20, "", 0.7)
+assert "reasoning" not in prism_none, prism_none
+prism_max = responses_kwargs("hyper", "prism", [], None, 20, "max", 0.7)
+assert "reasoning" not in prism_max, prism_max
+
+# clamp_effort on deepseek-v4.1-flash-1017's levels maps "medium" to "low" (its levels are low/high/max).
+deepseek_caps = capabilities("hyper", "deepseek-v4.1-flash-1017")
+assert deepseek_caps["reasoning"]["levels"] == ("low", "high", "max"), deepseek_caps["reasoning"]["levels"]
+assert clamp_effort(deepseek_caps["reasoning"]["levels"], "medium") == "low"
+
+# cache_read_multipliers keys equal PRICES keys; every value in (0, 1].
+hyper_prices = PROVIDERS["hyper"]["prices"]
+hyper_multipliers = PROVIDERS["hyper"]["cache_read_multipliers"]
+assert set(hyper_multipliers.keys()) == set(hyper_prices.keys()), "cache_read_multipliers keys match PRICES keys"
+for model, mult in hyper_multipliers.items():
+    assert 0 < mult <= 1, (model, mult)
 
 print("providers selfcheck OK")

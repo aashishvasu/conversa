@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 from .anthropic import PROVIDER as ANTHROPIC
 from .compatible import PROVIDER as COMPATIBLE
 from .deepseek import PROVIDER as DEEPSEEK
+from .hyper import PROVIDER as HYPER
 from .openai import PROVIDER as OPENAI
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-5")
@@ -25,7 +26,7 @@ DEFAULT_MAX_TOKENS = int(os.environ.get("DEFAULT_MAX_TOKENS", "4096"))
 DEFAULT_EFFORT = os.environ.get("DEFAULT_EFFORT", "")
 DEFAULT_UTILITY_MODEL = os.environ.get("DEFAULT_UTILITY_MODEL", "claude-haiku-4-5")
 API_MAX_RETRIES = int(os.environ.get("API_MAX_RETRIES", "5"))
-EFFORT_VALUES = ("low", "medium", "high")
+EFFORT_VALUES = ("low", "medium", "high", "max")
 DIALECTS = ("anthropic", "responses", "chat_completions")
 
 # Explicit imports make registration visible.
@@ -33,6 +34,7 @@ PROVIDERS = {
     "anthropic": ANTHROPIC,
     "compatible": COMPATIBLE,
     "deepseek": DEEPSEEK,
+    "hyper": HYPER,
     "openai": OPENAI,
 }
 
@@ -87,7 +89,7 @@ def capabilities(provider: str, model: str) -> dict:
 def clamp_effort(levels, effort: str) -> str:
     """Coerce a requested effort to the nearest level a model supports; '' (off) always passes through.
 
-    A level the model lacks becomes the highest supported level at or below it in low<medium<high
+    A level the model lacks becomes the highest supported level at or below it in low<medium<high<max
     order, or the lowest supported level if none is at or below it. Mirrors the frontend clampEffort.
     """
     if not effort:

@@ -19,14 +19,6 @@ from .dialects import (
     responses_usage,
     takes_reasoning,
 )
-from .tool_use import (
-    anthropic_tool_calls,
-    anthropic_tools,
-    field,
-    responses_tool_calls,
-    responses_tools,
-    tool_schema,
-)
 from .registry import (
     API_MAX_RETRIES,
     CLIENTS,
@@ -46,4 +38,12 @@ from .registry import (
     parse_models,
     resolve_model,
     split_model,
+)
+from .tool_use import (
+    anthropic_tool_calls,
+    anthropic_tools,
+    field,
+    responses_tool_calls,
+    responses_tools,
+    tool_schema,
 )
