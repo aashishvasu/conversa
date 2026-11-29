@@ -7,3 +7,5 @@
 backend/static
 .git
 **/*.log
+backend/tests
+frontend/tests

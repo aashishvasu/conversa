@@ -1,5 +1,4 @@
-// Pure request builders: the payload contract lives here so both the production
-// call sites and the settings selfcheck exercise the same functions.
+// Pure request builders: the payload contract lives here so every call site builds the same request.
 import { buildPayload } from './payload.js'
 import { enabledTools } from '../state/settings.js'
 

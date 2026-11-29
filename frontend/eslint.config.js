@@ -27,10 +27,6 @@ export default [
     },
   },
   {
-    files: ['src/selfchecks/**/*.js'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [{ group: ['dexie', 'dexie-react-hooks'], message: 'import dexie only through state/db.js' }] }] },
-  },
-  {
     files: ['src/state/db.js'],
     rules: { 'no-restricted-imports': 'off' },
   },
