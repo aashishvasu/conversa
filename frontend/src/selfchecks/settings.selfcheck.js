@@ -58,12 +58,29 @@ assert.ok(SETTING_KEYS.includes('research_max_sources'), 'research_max_sources m
 
 // Effort clamping: coercion is pure and deterministic, so a stored level the current model lacks still
 // sends a level that model accepts (the helper never mutates the stored value).
-assert.equal(clampEffort(['low', 'medium', 'high'], ''), '', 'off always passes through')
+assert.equal(clampEffort(['low', 'medium', 'high'], ''), 'low', 'off not listed degrades to the lowest non-off level')
+assert.equal(clampEffort(['', 'low', 'high'], ''), '', 'off passes through when the model lists it')
 assert.equal(clampEffort(['low', 'medium', 'high'], 'medium'), 'medium', 'a supported level is unchanged')
 assert.equal(clampEffort(['low', 'medium'], 'high'), 'medium', 'an unsupported level clamps to the highest supported one at or below it')
 assert.equal(clampEffort(['low', 'high'], 'medium'), 'low', 'a target a level below the request still clamps down, never up')
 assert.equal(clampEffort(['medium', 'high'], 'low'), 'medium', 'when no supported level is at or below, the lowest supported one wins')
 assert.equal(clampEffort([], 'high'), '', 'a model with no reasoning levels degrades to off')
 assert.equal(clampEffort(['', 'high'], 'medium'), 'high', 'an off placeholder in the levels list is ignored and never becomes the fallback')
+
+// Backend and frontend clamps agree on identical cases (the same list lives in
+// backend/selfchecks/providers.py as _FE_CASES; keep them in sync).
+const sharedEffortCases = [
+  [['', 'low', 'medium', 'high'], '', ''],
+  [['low', 'medium', 'high'], '', 'low'],
+  [['', 'low', 'high'], 'medium', 'low'],
+  [['low', 'medium', 'high'], 'high', 'high'],
+  [[''], 'low', ''],
+  [['medium', 'high'], 'low', 'medium'],
+  [['', 'low', 'high', 'max'], '', ''],
+  [['low', 'high'], '', 'low'],
+]
+for (const [levels, effort, wanted] of sharedEffortCases) {
+  assert.equal(clampEffort(levels, effort), wanted, `shared clamp case ${JSON.stringify(levels)} ${effort}`)
+}
 
 console.log('settings selfcheck OK')

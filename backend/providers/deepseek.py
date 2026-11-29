@@ -12,8 +12,7 @@ PRICES = {
 CAPABILITIES = {
     "default": {
         # DeepSeek's effort values are none/low/high/max; medium maps to high, so it is not surfaced.
-        "reasoning": {"format": "effort", "levels": ("low", "high", "max")},
-        "reasoning_off": {"effort": "none"},
+        "reasoning": {"format": "effort", "levels": ("", "low", "high", "max")},
         "temperature": False,
         "tools": True,
         "vision": False,

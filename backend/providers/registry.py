@@ -52,7 +52,6 @@ def split_model(mid: str) -> tuple[str, str]:
 # Capability shape every record resolves to; the fallback for a provider with no entry.
 _DEFAULT_CAPS = {
     "reasoning": {"format": "none"},
-    "reasoning_off": None,
     "temperature": True,
     "tools": False,
     "vision": False,
@@ -82,19 +81,28 @@ def capabilities(provider: str, model: str) -> dict:
     record.setdefault("hosted_fetch", entry.get("fetch_tool") if entry else None)
     reasoning = record["reasoning"]
     if "levels" not in reasoning:
-        record["reasoning"] = {**reasoning, "levels": EFFORT_VALUES if reasoning.get("format") != "none" else ()}
+        # The off '' value rides the levels list only when a model can be turned off.
+        record["reasoning"] = {
+            **reasoning,
+            "levels": ("", *EFFORT_VALUES) if reasoning.get("format") != "none" else ("",),
+        }
     return record
 
 
 def clamp_effort(levels, effort: str) -> str:
-    """Coerce a requested effort to the nearest level a model supports; '' (off) always passes through.
+    """Coerce a requested effort to a level a model supports; the off '' resolves only when listed.
 
-    A level the model lacks becomes the highest supported level at or below it in low<medium<high<max
-    order, or the lowest supported level if none is at or below it. Mirrors the frontend clampEffort.
+    An off request ("" ) becomes "" when the model lists it, else the lowest non-off level, else "" when
+    there are none. A non-off request becomes the highest supported level at or below it in low<medium<high
+    <max order, or the lowest supported level if none is at or below; it never becomes off unless the
+    model has no non-off levels. Mirrors the frontend clampEffort.
     """
     if not effort:
-        return ""
-    supported = [level for level in levels if level and level in EFFORT_VALUES]
+        if "" in levels:
+            return ""
+        non_off = [level for level in levels if level in EFFORT_VALUES]
+        return non_off[0] if non_off else ""
+    supported = [level for level in levels if level in EFFORT_VALUES]
     if not supported:
         return ""
     if effort in supported:

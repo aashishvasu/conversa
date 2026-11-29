@@ -61,7 +61,7 @@ CAPABILITIES = {
     },
     "models": {
         **{
-            mid: {"reasoning": {"format": "budget", "levels": ("low", "medium", "high")}, "temperature": True}
+            mid: {"reasoning": {"format": "budget", "levels": ("", "low", "medium", "high")}, "temperature": True}
             for mid in _LEGACY_IDS
         },
     },

@@ -77,7 +77,7 @@ legacy_cold = apply_thinking(request("claude-haiku-4-5", 0.3), "", 4096)
 assert legacy_cold["extra_body"] == {"temperature": 0.3} and "temperature" not in legacy_cold, legacy_cold
 assert "extra_body" not in apply_thinking(request("claude-haiku-4-5", 0.3), "medium", 4096)
 assert "output_config" in apply_thinking(request("claude-future-9"), "low", 4096)
-assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == set(LEGACY_EFFORT_BUDGETS)
+assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == {""} | set(LEGACY_EFFORT_BUDGETS)
 
 assert split_model("claude-opus-5") == ("anthropic", "claude-opus-5")
 assert split_model("openai/gpt-5.6") == ("openai", "gpt-5.6")
@@ -129,14 +129,15 @@ gpt4o = capabilities("openai", "gpt-4o")
 assert gpt4o["reasoning"]["format"] == "none" and gpt4o["temperature"], gpt4o
 sol = capabilities("openai", "gpt-5.6-sol")
 assert sol["reasoning"]["format"] == "effort" and not sol["temperature"], sol
-assert set(sol["reasoning"]["levels"]) == set(EFFORT_VALUES), sol
+# gpt-6, gpt-5.6, and gpt-5.5 list the off '' (they can be turned off); the others below cannot.
+assert set(sol["reasoning"]["levels"]) == {""} | set(EFFORT_VALUES), sol
 # gpt-5.5 and gpt-5-mini reject max; gpt-6 accepts it. Anthropic adaptive models take max, legacy budget models do not.
-assert set(capabilities("openai", "gpt-5.5")["reasoning"]["levels"]) == {"low", "medium", "high"}
+assert set(capabilities("openai", "gpt-5.5")["reasoning"]["levels"]) == {"", "low", "medium", "high"}
 assert set(capabilities("openai", "gpt-6-astra")["reasoning"]["levels"]) == set(EFFORT_VALUES)
-assert set(capabilities("anthropic", "claude-opus-5")["reasoning"]["levels"]) == set(EFFORT_VALUES)
-assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == {"low", "medium", "high"}
-assert capabilities("deepseek", "deepseek-v4-pro")["reasoning"]["levels"] == ("low", "high", "max")
-assert not gpt4o["reasoning"]["levels"], gpt4o
+assert set(capabilities("anthropic", "claude-opus-5")["reasoning"]["levels"]) == {""} | set(EFFORT_VALUES)
+assert set(capabilities("anthropic", "claude-haiku-4-5")["reasoning"]["levels"]) == {"", "low", "medium", "high"}
+assert capabilities("deepseek", "deepseek-v4-pro")["reasoning"]["levels"] == ("", "low", "high", "max")
+assert gpt4o["reasoning"]["levels"] == ("",), gpt4o
 gpt4o_resp = responses_kwargs("openai", "gpt-4o", [], None, 20, "", 0.7)
 assert gpt4o_resp["temperature"] == 0.7 and "reasoning" not in gpt4o_resp, gpt4o_resp
 v4pro_tools = responses_request_tools("deepseek", "deepseek-v4-pro", None, hosted_search=True)
@@ -146,7 +147,11 @@ assert responses_request_tools("deepseek", "deepseek-flash", None, hosted_search
 )
 
 # clamp_effort coerces a requested effort onto the model's levels; the frontend clampEffort mirrors it.
-assert clamp_effort(EFFORT_VALUES, "") == "", "off passes through"
+# The off '' resolves only when the model lists it; a non-off request never degrades to off unless the
+# model has no non-off levels.
+assert clamp_effort(EFFORT_VALUES, "") == "low", "off not listed degrades to the lowest non-off level"
+assert clamp_effort(("", "low", "high"), "") == "", "off passes through when the model lists it"
+assert clamp_effort(("",), "") == "", "a model offering only off stays off"
 assert clamp_effort((), "high") == "", "a model with no levels degrades to off"
 assert clamp_effort(("low", "high"), "high") == "high", "a supported level is unchanged"
 assert clamp_effort(("low",), "high") == "low", "an unsupported level drops to the highest at or below it"
@@ -154,6 +159,39 @@ assert clamp_effort(("medium", "high"), "low") == "medium", "with none at or bel
 assert clamp_effort(("low", "high", "max"), "max") == "max", "max passes through when supported"
 assert clamp_effort(("low", "high"), "max") == "high", "max drops to high when the model lacks it"
 assert clamp_effort(("low", "high", "max"), "medium") == "low", "medium drops to low on a low/high/max model"
+
+# Backend and frontend clamps agree on identical cases (the same list lives in
+# frontend/src/selfchecks/settings.selfcheck.js under the shared-effort-cases comment; keep them in sync).
+_FE_CASES = [
+    (("", "low", "medium", "high"), "", ""),
+    (("low", "medium", "high"), "", "low"),
+    (("", "low", "high"), "medium", "low"),
+    (("low", "medium", "high"), "high", "high"),
+    (("",), "low", ""),
+    (("medium", "high"), "low", "medium"),
+    (("", "low", "high", "max"), "", ""),
+    (("low", "high"), "", "low"),
+]
+for _levels, _effort, _wanted in _FE_CASES:
+    assert clamp_effort(_levels, _effort) == _wanted, (_levels, _effort, clamp_effort(_levels, _effort))
+
+# parse_models surfaces the off '' in effort_levels exactly when the model can be turned off.
+assert "" in parse_models("openai/gpt-6-luna")[0]["effort_levels"], "a model that can turn off lists ''"
+assert "" in parse_models("openai/gpt-4o")[0]["effort_levels"], "a format-none model lists only off"
+assert "" not in parse_models("openai/gpt-6.2-sol")[0]["effort_levels"], "a model that cannot turn off omits ''"
+assert "" not in parse_models("openai/gpt-5-mini")[0]["effort_levels"], "a gpt-5 family model cannot turn off"
+
+# responses_kwargs: an off effort sends {"effort": "none"} only for a model listing the off ''; otherwise it
+# sends the model's lowest non-off level and never "none"; a format-none model carries no reasoning key.
+for _model in ("gpt-6-luna", "deepseek-flash"):
+    _k = responses_kwargs(("openai" if _model == "gpt-6-luna" else "deepseek"), _model, [], None, 20, "", 0.7)
+    assert _k["reasoning"] == {"effort": "none"}, (_model, _k)
+_k = responses_kwargs("hyper", "glm-5.3", [], None, 20, "", 0.7)
+assert _k["reasoning"] == {"effort": "none"}, _k
+for _model in ("gpt-6.2-sol", "gpt-5-mini"):
+    _k = responses_kwargs("openai", _model, [], None, 20, "", 0.7)
+    assert _k["reasoning"] == {"effort": "low", "summary": "auto"} and _k["reasoning"]["effort"] != "none", _k
+    assert _k["max_output_tokens"] == max(20, REASONING_OUTPUT_FLOOR), _k
 
 blocks = anthropic_system(["stable", "volatile"])
 assert blocks == [
@@ -422,10 +460,10 @@ hyper_models = {split_model(model["id"])[1] for model in parse_models(PROVIDERS[
 assert hyper_models, "hyper provider has models"
 assert set(PROVIDERS["hyper"]["prices"].keys()) == hyper_models, "PRICES keys match model ids"
 
-# Every hyper model's capability record: reasoning levels subset of EFFORT_VALUES; effort-format models have non-empty levels.
+# Every hyper model's capability record: reasoning levels subset of EFFORT_VALUES plus the off ''; effort-format models have non-empty levels.
 for model_id in hyper_models:
     caps = capabilities("hyper", model_id)
-    assert set(caps["reasoning"]["levels"]).issubset(set(EFFORT_VALUES)), (model_id, caps["reasoning"]["levels"])
+    assert set(caps["reasoning"]["levels"]).issubset({""} | set(EFFORT_VALUES)), (model_id, caps["reasoning"]["levels"])
     if caps["reasoning"]["format"] != "none":
         assert caps["reasoning"]["levels"], (model_id, "effort-format model has empty levels")
 
@@ -433,11 +471,12 @@ for model_id in hyper_models:
 resp = responses_kwargs("hyper", "deepseek-v4.1-flash-1017", [], None, 100, "max", 0.7)
 assert resp["reasoning"]["effort"] == "max", resp
 
-# qwen3.8-flash with effort "" carries reasoning {"effort": "none"}; qwen3.8-2.4t-a95b has no reasoning key; prism has no reasoning key at any effort.
+# An off effort turns reasoning off only for a model that lists the off ''; qwen3.8-2.4t-a95b can turn off
+# through its qwen family, and prism (format none) carries no reasoning key at any effort.
 qwen_flash = responses_kwargs("hyper", "qwen3.8-flash", [], None, 20, "", 0.7)
 assert qwen_flash["reasoning"]["effort"] == "none", qwen_flash
 qwen_24t = responses_kwargs("hyper", "qwen3.8-2.4t-a95b", [], None, 20, "", 0.7)
-assert "reasoning" not in qwen_24t, qwen_24t
+assert qwen_24t["reasoning"]["effort"] == "none", qwen_24t
 prism_none = responses_kwargs("hyper", "prism", [], None, 20, "", 0.7)
 assert "reasoning" not in prism_none, prism_none
 prism_max = responses_kwargs("hyper", "prism", [], None, 20, "max", 0.7)
@@ -445,7 +484,7 @@ assert "reasoning" not in prism_max, prism_max
 
 # clamp_effort on deepseek-v4.1-flash-1017's levels maps "medium" to "low" (its levels are low/high/max).
 deepseek_caps = capabilities("hyper", "deepseek-v4.1-flash-1017")
-assert deepseek_caps["reasoning"]["levels"] == ("low", "high", "max"), deepseek_caps["reasoning"]["levels"]
+assert deepseek_caps["reasoning"]["levels"] == ("", "low", "high", "max"), deepseek_caps["reasoning"]["levels"]
 assert clamp_effort(deepseek_caps["reasoning"]["levels"], "medium") == "low"
 
 # cache_read_multipliers keys equal PRICES keys; every value in (0, 1].

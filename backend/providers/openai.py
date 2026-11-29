@@ -6,7 +6,9 @@ import os
 SEARCH_TOOL = os.environ.get("OPENAI_WEB_SEARCH_TOOL", "web_search")
 
 # Reasoning families take reasoning.effort and reject temperature; every other id receives temperature.
-# gpt-6 and gpt-5.6 accept max (live-verified); gpt-5.5, gpt-5-mini, and the o-series stop at high.
+# Effort none (off) is rejected with HTTP 400 by gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-sol, and gpt-6-astra
+# (live-verified) and by the gpt-5 / o1 / o3 / o4 families (o-series unverified). gpt-6, gpt-5.6, and
+# gpt-5.5 accept it.
 CAPABILITIES = {
     "default": {
         "reasoning": {"format": "none"},
@@ -17,9 +19,16 @@ CAPABILITIES = {
     },
     "families": {
         **{p: {"reasoning": {"format": "effort"}, "temperature": False} for p in ("gpt-5.6", "gpt-6")},
+        "gpt-5.5": {"reasoning": {"format": "effort", "levels": ("", "low", "medium", "high")}, "temperature": False},
         **{
             p: {"reasoning": {"format": "effort", "levels": ("low", "medium", "high")}, "temperature": False}
             for p in ("gpt-5", "o1", "o3", "o4")
+        },
+    },
+    "models": {
+        **{  # These four reject effort none with HTTP 400 (live-verified); no off '' in their levels.
+            mid: {"reasoning": {"levels": ("low", "medium", "high", "max")}}
+            for mid in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra")
         },
     },
 }
