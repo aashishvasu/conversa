@@ -55,6 +55,12 @@ def join_system(system: str | list[str] | None) -> str | None:
     return "\n\n".join(part for part in system if part) if isinstance(system, list) else system
 
 
+def responses_input(system: str | list[str] | None, items: list[dict]) -> list[dict]:
+    # The system prompt is a `system` input item because Hyper's Responses endpoint drops the `instructions` parameter, while OpenAI, DeepSeek, and Hyper all read the item.
+    text = join_system(system)
+    return [{"role": "system", "content": text}, *items] if text else items
+
+
 def anthropic_system(system: str | list[str] | None) -> str | list[dict] | None:
     """Convert [stable, volatile] into Anthropic blocks, caching the stable half."""
     if not isinstance(system, list):
@@ -283,12 +289,10 @@ def responses_kwargs(
 ) -> dict:
     kwargs = {
         "model": model,
-        "input": input_items if input_items is not None else openai_messages(messages, True),
+        "input": responses_input(system, input_items if input_items is not None else openai_messages(messages, True)),
         "max_output_tokens": max_tokens,
         "stream": True,
     }
-    if system:
-        kwargs["instructions"] = join_system(system)
     record = capabilities(provider, model)
     if record["reasoning"]["format"] != "none":
         if effort:
@@ -421,9 +425,11 @@ def complete_messages_kwargs(
             kwargs["system"] = anthropic_system(system)
         return apply_thinking(kwargs, effort, max_tokens)
     if dialect == "responses":
-        kwargs = {"model": model, "input": openai_messages(messages, True), "max_output_tokens": max_tokens}
-        if system:
-            kwargs["instructions"] = join_system(system)
+        kwargs = {
+            "model": model,
+            "input": responses_input(system, openai_messages(messages, True)),
+            "max_output_tokens": max_tokens,
+        }
         record = capabilities(provider, model)
         if record["reasoning"]["format"] != "none":
             if effort:
@@ -483,9 +489,11 @@ async def complete(
             )
         return "".join(block.text for block in message.content if block.type == "text").strip()
     if entry["dialect"] == "responses":
-        kwargs = {"model": model, "input": prompt, "max_output_tokens": max_tokens}
-        if system:
-            kwargs["instructions"] = join_system(system)
+        kwargs = {
+            "model": model,
+            "input": responses_input(system, [{"role": "user", "content": prompt}]),
+            "max_output_tokens": max_tokens,
+        }
         record = capabilities(provider, model)
         if record["reasoning"]["format"] != "none":
             if effort:

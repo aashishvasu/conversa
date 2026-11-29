@@ -198,8 +198,11 @@ prepared_anthropic = complete_messages_kwargs("anthropic", "claude-opus-4-8", vi
 assert prepared_anthropic["system"] == anthropic_system(["stable", "volatile"]), prepared_anthropic
 assert prepared_anthropic["messages"] == vision, prepared_anthropic
 prepared_responses = complete_messages_kwargs("deepseek", "deepseek-v4-pro", vision, ["stable", "volatile"], 1024, "")
-assert prepared_responses["input"] == openai_messages(vision, True), prepared_responses
-assert prepared_responses["instructions"] == "stable\n\nvolatile", prepared_responses
+assert prepared_responses["input"] == [
+    {"role": "system", "content": "stable\n\nvolatile"},
+    *openai_messages(vision, True),
+], prepared_responses
+assert "instructions" not in prepared_responses, prepared_responses
 assert prepared_responses["reasoning"] == {"effort": "none"}, prepared_responses
 prepared_chat = complete_messages_kwargs("compatible", "some-model", vision, ["stable", "volatile"], 1024, "")
 assert prepared_chat["messages"] == [

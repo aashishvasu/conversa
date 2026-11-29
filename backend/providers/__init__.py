@@ -15,6 +15,7 @@ from .dialects import (
     join_system,
     openai_messages,
     response_frame,
+    responses_input,
     responses_kwargs,
     responses_usage,
     takes_reasoning,
