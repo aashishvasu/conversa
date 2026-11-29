@@ -4,7 +4,6 @@ import asyncio
 import io
 import ipaddress
 import json
-import os
 import re
 import time
 from collections import OrderedDict
@@ -15,6 +14,7 @@ import httpx2 as httpx
 import pypdf
 import trafilatura
 
+from config.constants import FETCH_CACHE_TTL_SECONDS
 from tools.topic import match_topic
 
 UA = "Mozilla/5.0 (compatible; conversa/1.0)"
@@ -33,16 +33,6 @@ _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _TRACKING = re.compile(r"^(utm_|fbclid$|gclid$|msclkid$|mc_cid$|mc_eid$)")
 _ANCHOR = re.compile(r"\[¶\]\([^)]*\)")
 _TITLE_TAIL = re.compile(r"[¶#\s]+$")
-
-
-def _cache_ttl() -> float:
-    try:
-        return max(0.0, float(os.environ.get("FETCH_CACHE_TTL_SECONDS", "1800")))
-    except ValueError:
-        return 1800.0
-
-
-FETCH_CACHE_TTL_SECONDS = _cache_ttl()
 
 
 class FetchError(Exception):
@@ -103,12 +93,16 @@ async def assert_public_target(url: str) -> None:
 def canonicalize(url: str) -> str:
     """Normalize a URL for deduplication and cache keys."""
     parsed = urlsplit(url)
-    query = sorted((key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if not _TRACKING.match(key))
+    query = sorted(
+        (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if not _TRACKING.match(key)
+    )
     path = parsed.path.rstrip("/") if len(parsed.path) > 1 else parsed.path
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), path, urlencode(query), ""))
 
 
-async def _get(client: httpx.AsyncClient, url: str, headers: dict[str, str] | None = None) -> tuple[httpx.Response, bytes]:
+async def _get(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str] | None = None
+) -> tuple[httpx.Response, bytes]:
     """Read one response, checking every redirect target before following it."""
     for _ in range(MAX_REDIRECTS):
         await assert_public_target(url)
@@ -156,7 +150,9 @@ def _extract_sync(response: httpx.Response, body: bytes, url: str, raw: bool = F
     if "html" in content_type or body[:200].lstrip().lower().startswith((b"<!doctype", b"<html")):
         if raw:
             return "html", None, body.decode(response.charset_encoding or "utf-8", errors="replace")
-        markdown = trafilatura.extract(body, output_format="markdown", include_links=True, include_tables=True) or trafilatura.extract(body, output_format="markdown", include_links=True, favor_recall=True)
+        markdown = trafilatura.extract(
+            body, output_format="markdown", include_links=True, include_tables=True
+        ) or trafilatura.extract(body, output_format="markdown", include_links=True, favor_recall=True)
         if not markdown:
             raise FetchError(f"no readable content in {url}")
         meta = trafilatura.extract_metadata(body)
@@ -175,7 +171,9 @@ async def _extract(response: httpx.Response, body: bytes, url: str, raw: bool = 
     return await asyncio.to_thread(_extract_sync, response, body, url, raw)
 
 
-async def _wayback(client: httpx.AsyncClient, url: str, original: FetchError, raw: bool = False) -> tuple[str, str | None, str]:
+async def _wayback(
+    client: httpx.AsyncClient, url: str, original: FetchError, raw: bool = False
+) -> tuple[str, str | None, str]:
     probe = f"https://archive.org/wayback/available?url={quote(url)}"
     try:
         _, body = await _get(client, probe)
@@ -210,8 +208,9 @@ async def _fetch_full(url: str, raw: bool = False) -> dict[str, str | None]:
 async def _fetch_page(url: str, raw: bool = False) -> dict[str, str | None]:
     try:
         return await asyncio.wait_for(_fetch_full(url, raw), FETCH_DEADLINE)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         raise FetchError(f"gave up on {url} after {FETCH_DEADLINE}s")
+
 
 def select(content: str, topic: str | None) -> str:
     """Select the content relevant to `topic`, or the content head when unmatched."""
@@ -222,7 +221,14 @@ def select(content: str, topic: str | None) -> str:
 
 class PageCache:
     """Process-local LRU cache of full pages, keyed by canonical URL and raw flag."""
-    def __init__(self, fetch: Callable[[str, bool], Awaitable[dict[str, str | None]]] | None = None, clock: Callable[[], float] | None = None, ttl: float | None = None, max_chars: int = MAX_CACHE_CHARS):
+
+    def __init__(
+        self,
+        fetch: Callable[[str, bool], Awaitable[dict[str, str | None]]] | None = None,
+        clock: Callable[[], float] | None = None,
+        ttl: float | None = None,
+        max_chars: int = MAX_CACHE_CHARS,
+    ):
         self.pages: OrderedDict[tuple[str, bool], tuple[dict[str, str | None], float]] = OrderedDict()
         self.inflight: dict[tuple[str, bool], asyncio.Task[dict[str, str | None]]] = {}
         self.fetches = 0
@@ -285,7 +291,9 @@ class PageCache:
 PAGE_CACHE = PageCache()
 
 
-def view(page: dict[str, str | None], topic: str | None, raw: bool, offset: int, budget: int = WINDOW_BUDGET) -> dict[str, object]:
+def view(
+    page: dict[str, str | None], topic: str | None, raw: bool, offset: int, budget: int = WINDOW_BUDGET
+) -> dict[str, object]:
     """Window one cached page for the model, with continuation info."""
     content = str(page["content"])
     if topic and not raw:

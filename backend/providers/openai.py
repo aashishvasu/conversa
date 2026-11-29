@@ -1,9 +1,7 @@
 """OpenAI: the Responses dialect, one hosted tool covering both search and page opening."""
 
-import os
-
 # This tool covers search and page opening; an empty value disables OpenAI hosted search.
-SEARCH_TOOL = os.environ.get("OPENAI_WEB_SEARCH_TOOL", "web_search")
+from config.constants import OPENAI_WEB_SEARCH_TOOL as SEARCH_TOOL
 
 # Reasoning families take reasoning.effort and reject temperature; every other id receives temperature.
 # Effort none (off) is rejected with HTTP 400 by gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-sol, and gpt-6-astra

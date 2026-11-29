@@ -2,40 +2,51 @@
 
 import asyncio
 import json
-import os
 import re
 import time
 import uuid
 from copy import deepcopy
 from urllib.parse import urlsplit
 
+from config.constants import (
+    DEFAULT_RESEARCH_DEPTH,
+    MAX_ACTIVE_RUNS,
+    RESEARCH_MAX_CALLS,
+    RESEARCH_MAX_SECONDS,
+    RESEARCH_MAX_SOURCES,
+    RESEARCH_MAX_TASKS,
+    RESEARCH_MAX_WAVES,
+    RESEARCH_MIN_EVIDENCE,
+    RESEARCH_MIN_SOURCES,
+    RESEARCH_RESULT_TTL,
+)
 from providers import Spend, complete
 from streams.log import EventLog
 from streams.registry import Registry
 from tools.fetch import canonicalize
+
 from .gather import gather_task
 from .parsing import object_from_text
 from .prompts import COORDINATOR, PROMPTS
-from .report import payload as report_payload, verify_and_correct, write as write_report
+from .report import payload as report_payload
+from .report import verify_and_correct
+from .report import write as write_report
 from .state import checkpoint, empty_state, validate_checkpoint
 
-FINISHED_TTL = int(os.environ.get("RESEARCH_RESULT_TTL", "3600"))
+FINISHED_TTL = RESEARCH_RESULT_TTL
 RUNS = Registry(ttl_seconds=FINISHED_TTL)
-MAX_ACTIVE_RUNS = int(os.environ.get("MAX_ACTIVE_RUNS", "2"))
 
 # predecessor attempt id -> successor attempt id, reserved synchronously in start() before any side effect.
 # Retained through ack/eviction for the replay window so a delayed duplicate cannot bill a second attempt.
 _SUCCESSORS: dict[str, str] = {}
 _SUCCESSOR_CLAIMED_AT: dict[str, float] = {}
-MAX_WAVES = int(os.environ.get("RESEARCH_MAX_WAVES", "8"))
-MAX_TASKS = int(os.environ.get("RESEARCH_MAX_TASKS", "18"))
-_MAX_CALLS = os.environ.get("RESEARCH_MAX_CALLS", "").strip()
-DEFAULT_MAX_CALLS = int(_MAX_CALLS) if _MAX_CALLS else None
-DEFAULT_MAX_SOURCES = int(os.environ.get("RESEARCH_MAX_SOURCES", "24"))
-DEFAULT_MIN_SOURCES = int(os.environ.get("RESEARCH_MIN_SOURCES", "8"))
-DEFAULT_MAX_SECONDS = float(os.environ.get("RESEARCH_MAX_SECONDS", "900"))
-MIN_EVIDENCE = int(os.environ.get("RESEARCH_MIN_EVIDENCE", "8"))
-DEFAULT_RESEARCH_DEPTH = int(os.environ.get("DEFAULT_RESEARCH_DEPTH", "5"))
+MAX_WAVES = RESEARCH_MAX_WAVES
+MAX_TASKS = RESEARCH_MAX_TASKS
+DEFAULT_MAX_CALLS = int(RESEARCH_MAX_CALLS) if RESEARCH_MAX_CALLS else None
+DEFAULT_MAX_SOURCES = RESEARCH_MAX_SOURCES
+DEFAULT_MIN_SOURCES = RESEARCH_MIN_SOURCES
+DEFAULT_MAX_SECONDS = RESEARCH_MAX_SECONDS
+MIN_EVIDENCE = RESEARCH_MIN_EVIDENCE
 
 REPORT_RESERVE = 2
 

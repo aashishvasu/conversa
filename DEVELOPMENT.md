@@ -45,6 +45,11 @@ The browser owns conversations, templates, workspaces, documents, images, resear
 
 `backend/api/auth.py` handles bearer-token validation. Every route except `/api/login` requires a token carrying `exp`. A 401 clears client authentication. `CORS_ORIGINS` allows the separate Vite origin during development. `LOGIN_RATE_LIMIT` defaults to `5/minute`; the counter is per worker because it lives in process memory. Production serves the SPA and API from one origin.
 
+### Configuration
+
+`backend/config/constants.py` holds server tuning values as plain literals, including conversation and research defaults, provider wire versions, retry policy, cache, stream, and transfer limits.
+Values that vary per install (provider keys, model catalog, CORS, auth policy) are environment variables listed in `docs/Environment Variables.md`.
+
 ### Providers
 
 | Module | Responsibility |
@@ -107,13 +112,6 @@ A stream is one detached `asyncio` task plus its `EventLog`. Starting an existin
 ### Transfers
 
 `backend/transfers/phrases.py` creates five-word phrases from committed word lists. `backend/transfers/store.py` holds payloads in process memory until expiry. Retrieval leaves a payload available until expiry; unknown and expired phrases both return 404.
-
-| Variable | Default |
-|----------|---------|
-| `TRANSFER_TTL_SECONDS` | `3600` |
-| `TRANSFER_MAX_ENTRY_BYTES` | `10000000` |
-| `TRANSFER_MAX_TOTAL_BYTES` | `50000000` |
-| `TRANSFER_MAX_ENTRIES` | `32` |
 
 ## Frontend
 

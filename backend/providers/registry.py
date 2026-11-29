@@ -14,6 +14,8 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+from config.constants import API_MAX_RETRIES
+
 from .anthropic import PROVIDER as ANTHROPIC
 from .compatible import PROVIDER as COMPATIBLE
 from .deepseek import PROVIDER as DEEPSEEK
@@ -21,11 +23,7 @@ from .hyper import PROVIDER as HYPER
 from .openai import PROVIDER as OPENAI
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-5")
-DEFAULT_TEMPERATURE = float(os.environ.get("DEFAULT_TEMPERATURE", "1.0"))
-DEFAULT_MAX_TOKENS = int(os.environ.get("DEFAULT_MAX_TOKENS", "4096"))
-DEFAULT_EFFORT = os.environ.get("DEFAULT_EFFORT", "")
 DEFAULT_UTILITY_MODEL = os.environ.get("DEFAULT_UTILITY_MODEL", "claude-haiku-4-5")
-API_MAX_RETRIES = int(os.environ.get("API_MAX_RETRIES", "5"))
 EFFORT_VALUES = ("low", "medium", "high", "max")
 DIALECTS = ("anthropic", "responses", "chat_completions")
 

@@ -4,11 +4,12 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
+from config.constants import DEFAULT_MAX_TOKENS
 from public_error import error_frame
 from tools import ConversaTool
 
 from .anthropic import LEGACY_EFFORT_BUDGETS
-from .registry import CLIENTS, DEFAULT_MAX_TOKENS, PROVIDERS, capabilities, clamp_effort, resolve_model
+from .registry import CLIENTS, PROVIDERS, capabilities, clamp_effort, resolve_model
 from .tool_use import (
     _anthropic_request_tools,
     _AnthropicToolDeltas,

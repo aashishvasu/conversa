@@ -9,16 +9,11 @@ deployments need a shared TTL store (see DEVELOPMENT.md).
 
 import asyncio
 import json
-import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+from config.constants import TRANSFER_MAX_ENTRIES, TRANSFER_MAX_ENTRY_BYTES, TRANSFER_MAX_TOTAL_BYTES, TRANSFER_TTL
 from transfers import phrases
-
-TRANSFER_TTL = float(os.environ.get("TRANSFER_TTL_SECONDS", "3600"))
-TRANSFER_MAX_ENTRY_BYTES = int(os.environ.get("TRANSFER_MAX_ENTRY_BYTES", "10000000"))
-TRANSFER_MAX_TOTAL_BYTES = int(os.environ.get("TRANSFER_MAX_TOTAL_BYTES", "50000000"))
-TRANSFER_MAX_ENTRIES = int(os.environ.get("TRANSFER_MAX_ENTRIES", "32"))
 
 
 class EntryTooLarge(Exception):
@@ -72,7 +67,7 @@ class Store:
             self.entries[phrase] = {"scope": scope, "payload": payload, "expires_at": expires_at}
         return {
             "phrase": phrase,
-            "expires_at": datetime.fromtimestamp(expires_at, tz=timezone.utc).isoformat(),
+            "expires_at": datetime.fromtimestamp(expires_at, tz=UTC).isoformat(),
             "bytes": size,
         }
 
