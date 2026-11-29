@@ -1,6 +1,5 @@
 """Settings, models, and the chat completion stream."""
 
-import os
 from collections.abc import AsyncIterator
 from datetime import date
 from typing import Literal
@@ -11,6 +10,25 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import require_auth
 from api.sse import sse, sse_ping
+from config.constants import (
+    CHAT_MAX_FINISHED_STREAMS,
+    CHAT_STREAM_TTL_SECONDS,
+    DEFAULT_NUM_MESSAGES,
+    DEFAULT_SEND_SYSTEM_PROMPT,
+    DEFAULT_STRUCTURE_SYSTEM_PROMPT,
+    DEFAULT_SUMMARIZE_N,
+    DEFAULT_TOOL_CALCULATOR,
+    DEFAULT_TOOL_DATETIME,
+    DEFAULT_TOOL_FETCH_URL,
+    DEFAULT_TOOL_MAX_CALLS,
+    DEFAULT_TOOL_MAX_ROUNDS,
+    DEFAULT_TOOL_RANDOM,
+    DEFAULT_TOOL_WEB_SEARCH,
+    DEFAULT_TOOLS_ENABLED,
+    DEFAULT_USE_CACHE,
+    DEFAULT_USE_MEMORY,
+    DEFAULT_USE_RECALL,
+)
 from providers import (
     CONFIG_ERRORS,
     DEFAULT_EFFORT,
@@ -31,28 +49,7 @@ from streams.log import EventLog
 from streams.registry import Registry
 from tools import ToolConfigError, resolve_enabled_tools
 
-DEFAULT_NUM_MESSAGES = int(os.environ.get("DEFAULT_NUM_MESSAGES", "20"))
-DEFAULT_SEND_SYSTEM = os.environ.get("DEFAULT_SEND_SYSTEM_PROMPT", "true").lower() == "true"
-DEFAULT_STRUCTURE_SYSTEM_PROMPT = os.environ.get("DEFAULT_STRUCTURE_SYSTEM_PROMPT", "false").lower() == "true"
-DEFAULT_USE_MEMORY = os.environ.get("DEFAULT_USE_MEMORY", "false").lower() == "true"
-DEFAULT_SUMMARIZE_N = int(os.environ.get("DEFAULT_SUMMARIZE_N", "20"))
-DEFAULT_USE_RECALL = os.environ.get("DEFAULT_USE_RECALL", "false").lower() == "true"
-# Prompt caching, off by default.
-# A write costs 1.25x and the entry expires in minutes, so it pays back only in a conversation you keep sending to.
-# It also needs a workspace prompt or docs large enough to clear the ~1024-token minimum.
-DEFAULT_USE_CACHE = os.environ.get("DEFAULT_USE_CACHE", "false").lower() == "true"
-# Tool defaults: the master switch and each of the five tools, all on unless the operator turns one off.
-DEFAULT_TOOLS_ENABLED = os.environ.get("DEFAULT_TOOLS_ENABLED", "true").lower() == "true"
-DEFAULT_TOOL_WEB_SEARCH = os.environ.get("DEFAULT_TOOL_WEB_SEARCH", "true").lower() == "true"
-DEFAULT_TOOL_FETCH_URL = os.environ.get("DEFAULT_TOOL_FETCH_URL", "true").lower() == "true"
-DEFAULT_TOOL_DATETIME = os.environ.get("DEFAULT_TOOL_DATETIME", "true").lower() == "true"
-DEFAULT_TOOL_CALCULATOR = os.environ.get("DEFAULT_TOOL_CALCULATOR", "true").lower() == "true"
-DEFAULT_TOOL_RANDOM = os.environ.get("DEFAULT_TOOL_RANDOM", "true").lower() == "true"
-DEFAULT_TOOL_MAX_ROUNDS = max(1, int(os.environ.get("DEFAULT_TOOL_MAX_ROUNDS", "4")))
-DEFAULT_TOOL_MAX_CALLS = max(1, int(os.environ.get("DEFAULT_TOOL_MAX_CALLS", "16")))
-# Detached chat replies: a finished, uncollected reply is kept this long, and at most this many are kept.
-CHAT_STREAM_TTL_SECONDS = float(os.environ.get("CHAT_STREAM_TTL_SECONDS", "600"))
-CHAT_MAX_FINISHED_STREAMS = int(os.environ.get("CHAT_MAX_FINISHED_STREAMS", "20"))
+DEFAULT_SEND_SYSTEM = DEFAULT_SEND_SYSTEM_PROMPT
 # Seconds of silence before a streaming response sends a keepalive comment.
 STREAM_IDLE_SECONDS = 15
 CHAT_STREAMS = Registry(CHAT_STREAM_TTL_SECONDS, CHAT_MAX_FINISHED_STREAMS)
@@ -226,9 +223,9 @@ def settings(_=Depends(require_auth)):
         "tool_random": DEFAULT_TOOL_RANDOM,
         "tool_max_rounds": DEFAULT_TOOL_MAX_ROUNDS,
         "tool_max_calls": DEFAULT_TOOL_MAX_CALLS,
-        "research_search_model": os.environ.get("DEFAULT_RESEARCH_SEARCH_MODEL", DEFAULT_MODEL),
-        "research_note_model": os.environ.get("DEFAULT_RESEARCH_NOTE_MODEL", DEFAULT_UTILITY_MODEL),
-        "research_report_model": os.environ.get("DEFAULT_RESEARCH_REPORT_MODEL", DEFAULT_MODEL),
+        "research_search_model": DEFAULT_MODEL,
+        "research_note_model": DEFAULT_UTILITY_MODEL,
+        "research_report_model": DEFAULT_MODEL,
         "research_depth": runs.DEFAULT_RESEARCH_DEPTH,
         "research_min_sources": runs.DEFAULT_MIN_SOURCES,
         "research_max_sources": runs.DEFAULT_MAX_SOURCES,

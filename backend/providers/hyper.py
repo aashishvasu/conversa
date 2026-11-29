@@ -56,32 +56,31 @@ CAPABILITIES = {
     },
     "families": {
         "deepseek-": {
-            "reasoning": {"format": "effort", "levels": ("low", "high", "max")},
+            "reasoning": {"format": "effort", "levels": ("", "low", "high", "max")},
             "temperature": False,
         },
         "kimi-": {
-            "reasoning": {"format": "effort", "levels": ("low", "high", "max")},
+            "reasoning": {"format": "effort", "levels": ("", "low", "high", "max")},
             "temperature": False,
         },
         "glm-": {
-            "reasoning": {"format": "effort", "levels": ("low", "high", "max")},
+            "reasoning": {"format": "effort", "levels": ("", "low", "high", "max")},
             "temperature": False,
         },
         "qwen": {
-            "reasoning": {"format": "effort", "levels": ("low", "medium", "high")},
-            "reasoning_off": {"effort": "none"},
+            "reasoning": {"format": "effort", "levels": ("", "low", "medium", "high")},
             "temperature": False,
         },
         "minimax-": {
-            "reasoning": {"format": "effort", "levels": ("low", "medium", "high")},
+            "reasoning": {"format": "effort", "levels": ("", "low", "medium", "high")},
             "temperature": False,
         },
         "gpt-oss-": {
-            "reasoning": {"format": "effort", "levels": ("low", "medium", "high")},
+            "reasoning": {"format": "effort", "levels": ("", "low", "medium", "high")},
             "temperature": False,
         },
         "muse-": {
-            "reasoning": {"format": "effort", "levels": ("low", "medium", "high")},
+            "reasoning": {"format": "effort", "levels": ("", "low", "medium", "high")},
             "temperature": False,
         },
     },
@@ -100,7 +99,6 @@ CAPABILITIES = {
         "qwen3.8-flash": {"vision": True},
         "qwen3.8-27b": {"vision": True},
         "muse-spark-open": {"vision": True},
-        "qwen3.8-2.4t-a95b": {"reasoning_off": None},
     },
 }
 

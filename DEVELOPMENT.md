@@ -45,6 +45,11 @@ The browser owns conversations, templates, workspaces, documents, images, resear
 
 `backend/api/auth.py` handles bearer-token validation. Every route except `/api/login` requires a token carrying `exp`. A 401 clears client authentication. `CORS_ORIGINS` allows the separate Vite origin during development. `LOGIN_RATE_LIMIT` defaults to `5/minute`; the counter is per worker because it lives in process memory. Production serves the SPA and API from one origin.
 
+### Configuration
+
+`backend/config/constants.py` holds server tuning values as plain literals, including conversation and research defaults, provider wire versions, retry policy, cache, stream, and transfer limits.
+Values that vary per install (provider keys, model catalog, CORS, auth policy) are environment variables listed in `docs/Environment Variables.md`.
+
 ### Providers
 
 | Module | Responsibility |
@@ -57,7 +62,7 @@ The browser owns conversations, templates, workspaces, documents, images, resear
 
 Model ids use `provider/model`. Bare ids resolve to Anthropic for saved-data and environment compatibility; `MODELS` adds operator-supplied ids; an entry may end in `@target` to copy a known model's record and price or to apply capability profiles. Provider definitions export `PROVIDER` and are imported explicitly by `registry.py`. An existing dialect needs no new protocol adapter. A new wire protocol needs a stream adapter and a `complete()` branch in `dialects.py`.
 
-Each provider module declares `CAPABILITIES`: provider defaults, id-prefix families, and exact-model overrides. `registry.capabilities(provider, model)` merges them in that order into one record: reasoning format and levels, the no-effort reasoning value, temperature, app tools, hosted search and fetch, vision, and prompt caching. The dialect drivers read the record instead of branching on provider or model name. `registry.py` owns per-model pricing and the unpriced fallback. A provider module may export a pricing function that `cost()` applies in place of the flat token rate. Keep provider-specific request and event details with the dialect implementation and its selfchecks.
+A provider module's `CAPABILITIES` holds provider defaults, id-prefix families, and exact-model overrides. `registry.capabilities(provider, model)` merges them in that order into the record the dialect drivers read instead of branching on provider or model name: reasoning format, effort levels (off is one), temperature, app tools, hosted search and fetch, vision, and prompt caching. `registry.py` prices each model, with a fallback for unpriced ids; a provider module may export a pricing function that `cost()` applies in place of the flat token rate. Provider-specific request and event details stay with the dialect implementation and its selfchecks.
 
 ### Tools and fetching
 
@@ -107,13 +112,6 @@ A stream is one detached `asyncio` task plus its `EventLog`. Starting an existin
 ### Transfers
 
 `backend/transfers/phrases.py` creates five-word phrases from committed word lists. `backend/transfers/store.py` holds payloads in process memory until expiry. Retrieval leaves a payload available until expiry; unknown and expired phrases both return 404.
-
-| Variable | Default |
-|----------|---------|
-| `TRANSFER_TTL_SECONDS` | `3600` |
-| `TRANSFER_MAX_ENTRY_BYTES` | `10000000` |
-| `TRANSFER_MAX_TOTAL_BYTES` | `50000000` |
-| `TRANSFER_MAX_ENTRIES` | `32` |
 
 ## Frontend
 

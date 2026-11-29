@@ -1,12 +1,16 @@
 """Anthropic: the messages dialect, server-side search and fetch tools, and two thinking formats."""
 
-import os
-
 # The model invokes hosted search when a message warrants it; an empty value disables Anthropic hosted search.
-SEARCH_TOOL = os.environ.get("WEB_SEARCH_TOOL_VERSION", "web_search_20250305")
 # Server-side page opening uses this tool and beta header.
-FETCH_TOOL = os.environ.get("WEB_FETCH_TOOL_VERSION", "web_fetch_20250910")
-FETCH_BETA = os.environ.get("WEB_FETCH_BETA", "web-fetch-2025-09-10")
+from config.constants import (
+    WEB_FETCH_BETA as FETCH_BETA,
+)
+from config.constants import (
+    WEB_FETCH_TOOL_VERSION as FETCH_TOOL,
+)
+from config.constants import (
+    WEB_SEARCH_TOOL_VERSION as SEARCH_TOOL,
+)
 
 # Fixed-budget thinking models; they also accept temperature when not thinking. Every other id, including
 # unknown ones, uses adaptive thinking and rejects temperature.
@@ -61,7 +65,7 @@ CAPABILITIES = {
     },
     "models": {
         **{
-            mid: {"reasoning": {"format": "budget", "levels": ("low", "medium", "high")}, "temperature": True}
+            mid: {"reasoning": {"format": "budget", "levels": ("", "low", "medium", "high")}, "temperature": True}
             for mid in _LEGACY_IDS
         },
     },

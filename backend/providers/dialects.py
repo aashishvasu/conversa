@@ -4,11 +4,12 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
+from config.constants import DEFAULT_MAX_TOKENS
 from public_error import error_frame
 from tools import ConversaTool
 
 from .anthropic import LEGACY_EFFORT_BUDGETS
-from .registry import CLIENTS, DEFAULT_MAX_TOKENS, PROVIDERS, capabilities, resolve_model
+from .registry import CLIENTS, PROVIDERS, capabilities, clamp_effort, resolve_model
 from .tool_use import (
     _anthropic_request_tools,
     _AnthropicToolDeltas,
@@ -53,6 +54,12 @@ def takes_reasoning(provider: str, model: str) -> bool:
 
 def join_system(system: str | list[str] | None) -> str | None:
     return "\n\n".join(part for part in system if part) if isinstance(system, list) else system
+
+
+def responses_input(system: str | list[str] | None, items: list[dict]) -> list[dict]:
+    # The system prompt is a `system` input item because Hyper's Responses endpoint drops the `instructions` parameter, while OpenAI, DeepSeek, and Hyper all read the item.
+    text = join_system(system)
+    return [{"role": "system", "content": text}, *items] if text else items
 
 
 def anthropic_system(system: str | list[str] | None) -> str | list[dict] | None:
@@ -283,23 +290,42 @@ def responses_kwargs(
 ) -> dict:
     kwargs = {
         "model": model,
-        "input": input_items if input_items is not None else openai_messages(messages, True),
+        "input": responses_input(system, input_items if input_items is not None else openai_messages(messages, True)),
         "max_output_tokens": max_tokens,
         "stream": True,
     }
-    if system:
-        kwargs["instructions"] = join_system(system)
-    record = capabilities(provider, model)
-    if record["reasoning"]["format"] != "none":
-        if effort:
-            kwargs["reasoning"] = {"effort": effort, "summary": "auto"}
-            kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
-        elif record["reasoning_off"]:
-            kwargs["reasoning"] = record["reasoning_off"]
-    else:
-        kwargs["temperature"] = temperature
+    _effort_reasoning(kwargs, provider, model, effort, max_tokens, summary=True, temperature=temperature)
     if tools := responses_request_tools(provider, model, app_tools, hosted_search):
         kwargs["tools"] = tools
+    return kwargs
+
+
+def _effort_reasoning(
+    kwargs: dict,
+    provider: str,
+    model: str,
+    effort: str,
+    max_tokens: int,
+    summary: bool = False,
+    temperature: float | None = None,
+) -> dict:
+    """Resolve reasoning effort for a Responses request; a format-`none` id takes temperature when offered.
+
+    An off effort ("") resolves through clamp_effort, so it becomes off only for a model that lists the
+    off '' in its levels; a model that cannot be off instead sends its lowest non-off level. Non-off
+    efforts pass through unclamped. Streaming (summary) requests carry the "summary": "auto" field.
+    """
+    record = capabilities(provider, model)
+    if record["reasoning"]["format"] == "none":
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        return kwargs
+    resolved = effort or clamp_effort(record["reasoning"]["levels"], "")
+    if resolved:
+        kwargs["reasoning"] = {"effort": resolved, **({"summary": "auto"} if summary else {})}
+        kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
+    else:
+        kwargs["reasoning"] = {"effort": "none"}
     return kwargs
 
 
@@ -421,16 +447,12 @@ def complete_messages_kwargs(
             kwargs["system"] = anthropic_system(system)
         return apply_thinking(kwargs, effort, max_tokens)
     if dialect == "responses":
-        kwargs = {"model": model, "input": openai_messages(messages, True), "max_output_tokens": max_tokens}
-        if system:
-            kwargs["instructions"] = join_system(system)
-        record = capabilities(provider, model)
-        if record["reasoning"]["format"] != "none":
-            if effort:
-                kwargs["reasoning"] = {"effort": effort}
-                kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
-            elif record["reasoning_off"]:
-                kwargs["reasoning"] = record["reasoning_off"]
+        kwargs = {
+            "model": model,
+            "input": responses_input(system, openai_messages(messages, True)),
+            "max_output_tokens": max_tokens,
+        }
+        _effort_reasoning(kwargs, provider, model, effort, max_tokens)
         return kwargs
     return chat_completions_kwargs(model, openai_messages(messages, False), system, max_tokens)
 
@@ -483,16 +505,12 @@ async def complete(
             )
         return "".join(block.text for block in message.content if block.type == "text").strip()
     if entry["dialect"] == "responses":
-        kwargs = {"model": model, "input": prompt, "max_output_tokens": max_tokens}
-        if system:
-            kwargs["instructions"] = join_system(system)
-        record = capabilities(provider, model)
-        if record["reasoning"]["format"] != "none":
-            if effort:
-                kwargs["reasoning"] = {"effort": effort}
-                kwargs["max_output_tokens"] = max(max_tokens, REASONING_OUTPUT_FLOOR)
-            elif record["reasoning_off"]:
-                kwargs["reasoning"] = record["reasoning_off"]
+        kwargs = {
+            "model": model,
+            "input": responses_input(system, [{"role": "user", "content": prompt}]),
+            "max_output_tokens": max_tokens,
+        }
+        _effort_reasoning(kwargs, provider, model, effort, max_tokens)
         response = await api.responses.create(**kwargs)
         if spend and response.usage:
             usage = responses_usage_from(response.usage)

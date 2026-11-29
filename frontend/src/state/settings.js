@@ -66,18 +66,22 @@ export function effectiveSettings(owner, keys = SETTING_KEYS) {
   return out
 }
 
-// Coerce a requested effort to the closest level a model supports. '' (off) always passes through and a
-// model with no reasoning levels degrades to off; otherwise an unsupported level becomes the highest
-// supported one at or below it, or the lowest supported one if none is at or below. `levels` may carry
-// the off '' itself; rank from EFFORT_LEVELS ignores it.
+// Coerce a requested effort to a level a model supports; the off '' resolves only when listed. An off
+// request becomes '' when the model lists it, else the lowest non-off level, else '' when there are
+// none. A non-off request never becomes off unless the model has no non-off levels; otherwise an
+// unsupported level becomes the highest supported one at or below it, or the lowest if none is at or
+// below. Mirrors the backend clamp_effort.
 export function clampEffort(levels, effort) {
-  if (!effort) return ''
   const rank = (level) => EFFORT_LEVELS.indexOf(level)
-  const supported = levels.filter((level) => rank(level) > rank(''))
-  if (supported.length === 0) return ''
-  if (supported.includes(effort)) return effort
+  const nonOff = levels.filter((level) => rank(level) > rank(''))
+  if (!effort) {
+    if (levels.includes('')) return ''
+    return nonOff.length > 0 ? nonOff[0] : ''
+  }
+  if (nonOff.length === 0) return ''
+  if (nonOff.includes(effort)) return effort
   const target = rank(effort)
-  const ordered = [...supported].sort((a, b) => rank(a) - rank(b))
+  const ordered = [...nonOff].sort((a, b) => rank(a) - rank(b))
   const atOrBelow = ordered.filter((level) => rank(level) <= target)
   return atOrBelow.length >= 1 ? atOrBelow[atOrBelow.length - 1] : ordered[0]
 }

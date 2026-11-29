@@ -48,8 +48,8 @@ async def checks():
     # The invariant: the model sees the full window as the tool result, later turns only see provenance with a bounded excerpt.
     assert len(page.artifact["output"]["excerpt"]) == web.ARTIFACT_EXCERPT_CHARS, page.artifact
     assert len(json.loads(page.content)["content"]) > web.ARTIFACT_EXCERPT_CHARS, page
-    #  ARTIFACT_FRESH_SECONDS tracks the FETCH_CACHE_TTL_SECONDS env var, so a literal 1800 fails
-    # the run on correct behavior the moment that var is set. Both tools must read the shared constant.
+    # ARTIFACT_FRESH_SECONDS derives from the FETCH_CACHE_TTL_SECONDS constant; a literal here would drift.
+    # Both tools must read the shared value.
     assert tools["search_web"].artifact_fresh_for == web.ARTIFACT_FRESH_SECONDS, tools["search_web"]
     assert tools["fetch_url"].artifact_fresh_for == web.ARTIFACT_FRESH_SECONDS, tools["fetch_url"]
 

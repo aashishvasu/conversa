@@ -235,12 +235,13 @@ assert.equal(modelSupportsCache('openai/gpt-5.6'), false)
 assert.equal(modelSupportsCache('unknown/model'), true, 'a model missing from the cached list defaults to supported, not hidden')
 
 // Capability accessors read the shipped record; a missing field or id falls back to the permissive default.
-const reasonerLevels = ['low', 'high']
+// A model that can turn off lists the off '' itself; modelEffortLevels returns the record as given.
+const reasonerLevels = ['', 'low', 'high']
 models.value = [...models.value,
   { id: 'cap/reasoner', effort_levels: reasonerLevels, vision: true, tools: true },
   { id: 'cap/plain', effort_levels: [], vision: false, tools: false }]
-assert.deepEqual(modelEffortLevels('cap/reasoner'), ['', ...reasonerLevels], 'effort options are off plus the model levels')
-assert.deepEqual(modelEffortLevels('cap/plain'), [''], 'a model with no reasoning offers only off')
+assert.deepEqual(modelEffortLevels('cap/reasoner'), reasonerLevels, 'effort options come straight from the record, off included only when it can be turned off')
+assert.deepEqual(modelEffortLevels('cap/plain'), [], 'a record listing no levels returns them raw')
 assert.deepEqual(modelEffortLevels('cap/absent'), EFFORT_LEVELS, 'a stale entry falls back to the full set, not a hidden control')
 assert.equal(clampEffort(EFFORT_LEVELS, 'max'), 'max', 'max is accepted when it is in the supported levels')
 assert.equal(clampEffort(EFFORT_LEVELS, ''), '', 'off stays off')

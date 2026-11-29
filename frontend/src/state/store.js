@@ -47,12 +47,12 @@ export function cacheModels(list) {
 export function modelSupportsCache(modelId) {
   return models.value.find((m) => m.id === modelId)?.supports_cache ?? true
 }
-// The selectable effort option values for a model: the off '' plus the levels it accepts. A model with
-// no reasoning levels offers only off, and a missing/stale field falls back to the full EFFORT_LEVELS
-// set so a control never hides itself over a data gap.
+// The selectable effort option values for a model: its record's effort_levels as the backend lists them,
+// with the off '' present only for a model that can be turned off. A missing record or field falls back
+// to the full EFFORT_LEVELS set so a control never hides itself over a data gap.
 export function modelEffortLevels(modelId) {
   const record = models.value.find((m) => m.id === modelId)
-  return record?.effort_levels ? ['', ...record.effort_levels] : EFFORT_LEVELS
+  return record?.effort_levels ? record.effort_levels : EFFORT_LEVELS
 }
 // The model's image-input and app-tool support, defaulting to true when the id is missing from the
 // cached list for the same reason as modelSupportsCache: only an active no hides a control.

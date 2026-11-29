@@ -105,7 +105,7 @@ def _responses_hits(response, limit):
 
 async def _search_responses(query, model, limit, provider, prompt, spend=None, model_id=None):
     tool = providers.capabilities(provider, model)["hosted_search"]
-    response = await providers.CLIENTS[provider].responses.create(model=model, input=query, instructions=prompt, max_output_tokens=4096, tools=[{"type": tool}], tool_choice={"type": tool})
+    response = await providers.CLIENTS[provider].responses.create(model=model, input=providers.responses_input(prompt, [{"role": "user", "content": query}]), max_output_tokens=4096, tools=[{"type": tool}], tool_choice={"type": tool})
     if spend and response.usage:
         spend.add(model_id, providers.field(response.usage, "input_tokens") or 0, providers.field(response.usage, "output_tokens") or 0, search_requests=1)
     return _responses_hits(response, limit)

@@ -14,6 +14,8 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+from config.constants import API_MAX_RETRIES
+
 from .anthropic import PROVIDER as ANTHROPIC
 from .compatible import PROVIDER as COMPATIBLE
 from .deepseek import PROVIDER as DEEPSEEK
@@ -21,11 +23,7 @@ from .hyper import PROVIDER as HYPER
 from .openai import PROVIDER as OPENAI
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-5")
-DEFAULT_TEMPERATURE = float(os.environ.get("DEFAULT_TEMPERATURE", "1.0"))
-DEFAULT_MAX_TOKENS = int(os.environ.get("DEFAULT_MAX_TOKENS", "4096"))
-DEFAULT_EFFORT = os.environ.get("DEFAULT_EFFORT", "")
 DEFAULT_UTILITY_MODEL = os.environ.get("DEFAULT_UTILITY_MODEL", "claude-haiku-4-5")
-API_MAX_RETRIES = int(os.environ.get("API_MAX_RETRIES", "5"))
 EFFORT_VALUES = ("low", "medium", "high", "max")
 DIALECTS = ("anthropic", "responses", "chat_completions")
 
@@ -52,7 +50,6 @@ def split_model(mid: str) -> tuple[str, str]:
 # Capability shape every record resolves to; the fallback for a provider with no entry.
 _DEFAULT_CAPS = {
     "reasoning": {"format": "none"},
-    "reasoning_off": None,
     "temperature": True,
     "tools": False,
     "vision": False,
@@ -82,19 +79,28 @@ def capabilities(provider: str, model: str) -> dict:
     record.setdefault("hosted_fetch", entry.get("fetch_tool") if entry else None)
     reasoning = record["reasoning"]
     if "levels" not in reasoning:
-        record["reasoning"] = {**reasoning, "levels": EFFORT_VALUES if reasoning.get("format") != "none" else ()}
+        # The off '' value rides the levels list only when a model can be turned off.
+        record["reasoning"] = {
+            **reasoning,
+            "levels": ("", *EFFORT_VALUES) if reasoning.get("format") != "none" else ("",),
+        }
     return record
 
 
 def clamp_effort(levels, effort: str) -> str:
-    """Coerce a requested effort to the nearest level a model supports; '' (off) always passes through.
+    """Coerce a requested effort to a level a model supports; the off '' resolves only when listed.
 
-    A level the model lacks becomes the highest supported level at or below it in low<medium<high<max
-    order, or the lowest supported level if none is at or below it. Mirrors the frontend clampEffort.
+    An off request ("" ) becomes "" when the model lists it, else the lowest non-off level, else "" when
+    there are none. A non-off request becomes the highest supported level at or below it in low<medium<high
+    <max order, or the lowest supported level if none is at or below; it never becomes off unless the
+    model has no non-off levels. Mirrors the frontend clampEffort.
     """
     if not effort:
-        return ""
-    supported = [level for level in levels if level and level in EFFORT_VALUES]
+        if "" in levels:
+            return ""
+        non_off = [level for level in levels if level in EFFORT_VALUES]
+        return non_off[0] if non_off else ""
+    supported = [level for level in levels if level in EFFORT_VALUES]
     if not supported:
         return ""
     if effort in supported:
