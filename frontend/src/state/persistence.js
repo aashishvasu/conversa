@@ -2,7 +2,7 @@ import { reactive, toRaw, watch } from 'vue'
 import { dismiss, notify } from '../utils/notify.js'
 import { tr } from '../i18n/index.js'
 import { db } from './db.js'
-import { commitUsage, restoreUsagePending, takeUsagePending } from './usage.js'
+import { commitUsage, restoreUsagePending, rollbackResearchUsage, takeUsagePending, usageDays } from './usage.js'
 
 export const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 const DB_TABLES = ['workspaces', 'docs', 'runs', 'conversations', 'messages', 'runEvents', 'images', 'usage', 'meta']
@@ -335,7 +335,7 @@ async function writableRunRows(ids) {
     if (!run) continue
     const row = runRow(run)
     const stored = await db.runs.get(id)
-    if (stored && row.serverId !== stored.serverId && stored.status !== 'recovering') continue
+    if (stored && row.serverId !== stored.serverId && stored.status !== 'recovering' && stored.status !== 'starting') continue
     if (stored && TERMINAL_RUN_STATUSES.includes(stored.status) && !TERMINAL_RUN_STATUSES.includes(row.status)) continue
     rows.push(row)
   }
@@ -478,7 +478,11 @@ async function writeResearchSettlement({ run, attemptId, settle }) {
   let receipt
   let usage
   let eventCount
+  let snapshot
+  let settlementUsage
   let accepted = false
+  const runKeys = ['status', 'phase', 'payload', 'spend', 'checkpoint', 'error', 'actionable', 'updatedAt', 'reportDocId', 'spendLedgered', 'ackPending']
+  const messageKeys = ['content', 'docId']
   try {
     await db.transaction('rw', DB_TABLES, async () => {
       const stored = await db.runs.get(run.id)
@@ -486,10 +490,27 @@ async function writeResearchSettlement({ run, attemptId, settle }) {
         receipt = stored
         return
       }
-      settle()
-      run.ackPending = true
       const convo = state.conversations.find((item) => item.id === run.convoId)
       const message = convo?.messages?.find((item) => item.id === run.resultMessageId)
+      snapshot = {
+        run: Object.fromEntries(runKeys.filter((key) => Object.hasOwn(run, key)).map((key) => [key, run[key]])),
+        convo,
+        hadDocIds: convo && Object.hasOwn(convo, 'docIds'),
+        message,
+        messageFields: message && Object.fromEntries(messageKeys.filter((key) => Object.hasOwn(message, key)).map((key) => [key, message[key]])),
+        docs: new Set(state.docs.map((doc) => doc.id)),
+        usage: plainCopy(usageDays()),
+      }
+      const previousUsage = takeUsagePending()
+      snapshot.pendingUsage = previousUsage
+      try {
+        settle()
+      } finally {
+        settlementUsage = takeUsagePending()
+        restoreUsagePending(previousUsage)
+        restoreUsagePending(settlementUsage)
+      }
+      run.ackPending = true
       const doc = state.docs.find((item) => item.id === run.reportDocId)
       await db.runs.put(runRow(run))
       eventCount = await writeResearchEvents(run)
@@ -503,6 +524,27 @@ async function writeResearchSettlement({ run, attemptId, settle }) {
     })
   } catch (error) {
     if (usage) restoreUsagePending(usage)
+    if (snapshot) {
+      const docId = run.reportDocId
+      if (docId && !snapshot.docs.has(docId)) {
+        state.docs = state.docs.filter((doc) => doc.id !== docId)
+        if (snapshot.convo?.docIds) {
+          snapshot.convo.docIds = snapshot.convo.docIds.filter((id) => id !== docId)
+          if (!snapshot.hadDocIds && !snapshot.convo.docIds.length) delete snapshot.convo.docIds
+        }
+      }
+      for (const key of runKeys) {
+        if (Object.hasOwn(snapshot.run, key)) run[key] = snapshot.run[key]
+        else delete run[key]
+      }
+      if (snapshot.message) {
+        for (const key of messageKeys) {
+          if (Object.hasOwn(snapshot.messageFields, key)) snapshot.message[key] = snapshot.messageFields[key]
+          else delete snapshot.message[key]
+        }
+      }
+      if (settlementUsage) rollbackResearchUsage(settlementUsage, snapshot.usage, snapshot.pendingUsage)
+    }
     storageFailure(error)
     return { saved: false, accepted: false }
   }

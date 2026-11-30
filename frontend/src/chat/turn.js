@@ -1,5 +1,5 @@
 // Pure chat-turn logic shared by the first connection, reattach, and utility calls.
-// No Vue, network, or store imports, so the selfcheck calls these directly.
+// No Vue, network, or store imports.
 
 export function newDraft() {
   return { content: '', trace: [], artifacts: [], usage: null, error: null, outcome: null, finishReason: null }

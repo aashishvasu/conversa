@@ -14,13 +14,32 @@ MAX_RANGE_BOUND = 1_000_000_000_000
 
 
 class RandomArguments(ToolArguments):
-    action: Literal["integers", "sample", "shuffle"] = Field(description="Use 'sample' to choose items, 'shuffle' to reorder items, and 'integers' for dice, rolls, and random numbers.")
-    start: int = Field(default=1, ge=-MAX_RANGE_BOUND, le=MAX_RANGE_BOUND, description="Inclusive lower bound for action='integers'.")
-    end: int | None = Field(default=None, ge=-MAX_RANGE_BOUND, le=MAX_RANGE_BOUND, description="Inclusive upper bound for action='integers'.")
+    action: Literal["integers", "sample", "shuffle"] = Field(
+        description="Use 'sample' to choose items, 'shuffle' to reorder items, and 'integers' for dice, rolls, and random numbers."
+    )
+    start: int = Field(
+        default=1, ge=-MAX_RANGE_BOUND, le=MAX_RANGE_BOUND, description="Inclusive lower bound for action='integers'."
+    )
+    end: int | None = Field(
+        default=None,
+        ge=-MAX_RANGE_BOUND,
+        le=MAX_RANGE_BOUND,
+        description="Inclusive upper bound for action='integers'.",
+    )
     count: int = Field(default=1, ge=1, le=MAX_COUNT, description="How many integers or sampled items to return.")
-    items: list[str | int | float] | None = Field(default=None, min_length=1, max_length=MAX_ITEMS, description="Items to sample from or shuffle for action='sample' or action='shuffle'.")
-    replacement: bool = Field(default=False, description="For action='sample', true allows the same item to be picked more than once.")
-    seed: int | None = Field(default=None, description="Optional integer seed for reproducible random results. Leave null for real randomness.")
+    items: list[str | int | float] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_ITEMS,
+        description="Items to sample from or shuffle for action='sample' or action='shuffle'.",
+    )
+    replacement: bool = Field(
+        default=False, description="For action='sample', true allows the same item to be picked more than once."
+    )
+    seed: int | None = Field(
+        default=None,
+        description="Optional integer seed for reproducible random results. Leave null for real randomness.",
+    )
 
     @model_validator(mode="after")
     def validate_action_fields(self) -> "RandomArguments":

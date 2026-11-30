@@ -1,5 +1,5 @@
 // Durable tool provenance: how artifacts ride along on assistant messages and re-enter the prompt.
-// Pure functions, no Vue, so they run in node and in the payload selfcheck.
+// Pure functions, no Vue.
 //
 // An artifact is the backend-emitted client-safe record attached to the assistant message that
 // produced it (see orchestration.js). It persists with the conversation, so message deletion,

@@ -1,5 +1,5 @@
 // Deletion and regeneration lifecycle for a conversation tail.
-// No Vue, network, or store imports: the owner hands in the cancel/release/run hooks so the selfcheck calls these directly.
+// No Vue, network, or store imports: the owner hands in the cancel/release/run hooks.
 
 // Rewind to the originating user turn and repeat it, using the same cancellation and cleanup as a fresh deletion.
 export async function regenerate(convo, message, hooks) {

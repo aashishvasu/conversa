@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 import { ackResearch, discardResearch, prepareResearch, startResearch, streamResearch } from '../api/client.js'
 import { acceptEvent, applyCancel, applyFailure, applyPrepared, applyStart, buildResearchStartBody, prepareReplacement, recoveryDelay, replayPosition, resumeWithCurrentModels } from './lifecycle.js'
 import { CHECKPOINT_MS } from '../chat/coordinator.js'
@@ -7,7 +8,8 @@ import { effectiveSettings } from '../state/settings.js'
 
 const controllers = new Map()
 const activeTails = new Set()
-const preparations = new Map()
+const preparations = reactive(new Map())
+let preparationGeneration = 0
 const drains = new Map()
 const MAX_STREAM_RETRIES = 5
 
@@ -30,7 +32,7 @@ function installDrainFlush() {
 export function beginPreparation(convoId) {
   const existing = preparations.get(convoId)
   if (existing) existing.controller.abort()
-  const generation = (existing?.generation || 0) + 1
+  const generation = ++preparationGeneration
   const controller = new AbortController()
   preparations.set(convoId, { controller, generation })
   return generation
@@ -74,6 +76,7 @@ export async function startRun(run, answers = null) {
   try {
     const body = buildResearchStartBody(run)
     const result = await startResearch(body)
+    if (run.status === 'cancelled') return false
     if (['done', 'partial'].includes(result.status)) {
       await finishAndAck(run, result)
       return true
@@ -83,6 +86,7 @@ export async function startRun(run, answers = null) {
     void tailRun(run)
     return true
   } catch (error) {
+    if (run.status === 'cancelled') return false
     applyFailure(run, error)
     await persistNow()
     return false
@@ -151,12 +155,13 @@ export async function tailRun(run) {
   const checkpointTimer = setInterval(drain, CHECKPOINT_MS)
 
   let failures = 0
+  let terminalReceived = false
   try {
     while (!controller.signal.aborted && ['starting', 'running', 'recovering'].includes(run.status)) {
       try {
         await streamResearch(run.serverId, replayPosition(run), async (data) => {
           if (!acceptEvent(run, data)) return
-          if (data.spend) pending.spend = data.spend
+          if (data.spend && data.kind !== 'final') pending.spend = data.spend
           if (data.kind === 'tick' || data.kind === 'phase') {
             pending.phase = data.phase
             return
@@ -168,13 +173,14 @@ export async function tailRun(run) {
           if (data.kind === 'final') {
             // Terminal frames gate finishRun's rule that the backend run is only forgotten after its report is the app's, so they drain and persist eagerly instead of at cadence.
             drain()
+            terminalReceived = true
             await finishAndAck(run, data)
             return
           }
           buffer.push(data)
         }, controller.signal)
 
-        if (run.status !== 'running') break
+        if (terminalReceived || run.status !== 'running') break
         // A clean EOF without a terminal is an interruption, not success: consume the same recovery budget as a throw.
         failures++
         const eofDelay = recoveryDelay(failures, MAX_STREAM_RETRIES)
@@ -187,6 +193,10 @@ export async function tailRun(run) {
       } catch (streamError) {
         drain()
         if (controller.signal.aborted) break
+        if (terminalReceived) {
+          await persistNow()
+          break
+        }
         if (prepareReplacement(run, streamError)) {
           let stored
           try {
@@ -215,11 +225,13 @@ export async function tailRun(run) {
           try {
             const body = buildResearchStartBody(run)
             const result = await startResearch(body)
+            if (controller.signal.aborted || run.status === 'cancelled') break
             applyStart(run, result)
             await persistNow()
             failures = 0
             continue
           } catch (recoveryError) {
+            if (controller.signal.aborted || run.status === 'cancelled') break
             applyFailure(run, recoveryError)
             await persistNow()
             break
@@ -248,13 +260,12 @@ export async function stopRun(run) {
   if (!run?.serverId) return
   controllers.get(run.id)?.abort()
   controllers.delete(run.id)
-  try {
-    await discardResearch(run.serverId)
-  } catch {}
   // Synchronous drain: the abort path's own drains race this write, and a cancel must store what the throttle held.
   drains.get(run.id)?.()
   applyCancel(run)
+  const discard = discardResearch(run.serverId).catch(() => {})
   await persistNow()
+  await discard
 }
 
 export async function retryRun(run) {

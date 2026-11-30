@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { prepareResearch } from '../api/client.js'
 import { attachTurn, cancelTurn, startTurn, turnState } from '../chat/coordinator.js'
-import { beginPreparation, endPreparation, getPreparationSignal, isPreparationCurrent, startRun } from './coordinator.js'
+import { beginPreparation, endPreparation, getPreparationSignal, isPreparationCurrent, isPreparing, startRun } from './coordinator.js'
 import { useStreamGuard } from '../composables/useStreamGuard.js'
 import { tr } from '../i18n/index.js'
 import { buildResearchInput } from '../prompt/research-input.js'
@@ -13,7 +13,7 @@ import { attachedDocs, createRun, currentConversation, images, persistNow, works
 // Chat turns run in the module-level chat coordinator, so `streaming` reflects whichever conversation is current.
 // Called once per ChatPane mount; lifecycle hooks (wake lock, visibility) bind to that component.
 export function useStreamOrchestration() {
-  const preparing = ref(false)
+  const preparing = computed(() => isPreparing(currentConversation.value?.id))
   const liveOpen = ref(true)
 
   const pendingMessage = computed(() => currentConversation.value?.messages.find((m) => m.turnId) ?? null)
@@ -38,15 +38,15 @@ export function useStreamOrchestration() {
   // Preparation sees the exact normal-chat context.
   // Regeneration passes the existing user message back through this same decision instead of inventing a second turn.
   async function routeResearch(c, user) {
-    preparing.value = true
     const chatSettings = effectiveSettings(c)
     const input = buildResearchInput(c, chatSettings, workspaceOf(c), attachedDocs(c), images.value)
     const generation = beginPreparation(c.id)
+    const signal = getPreparationSignal(c.id)
     try {
       await persistNow()
-      const signal = getPreparationSignal(c.id)
       const prepared = await prepareResearch({ ...input, model: chatSettings.model }, signal)
-      if (!isPreparationCurrent(c.id, generation) || c.mode !== 'research') {
+      if (!isPreparationCurrent(c.id, generation)) return
+      if (c.mode !== 'research') {
         user.mode = 'chat'
         await persistNow()
         runCompletion(c)
@@ -92,7 +92,6 @@ export function useStreamOrchestration() {
       await persistNow()
     } finally {
       endPreparation(c.id, generation)
-      preparing.value = false
     }
   }
 

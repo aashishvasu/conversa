@@ -62,7 +62,7 @@ Values that vary per install (provider keys, model catalog, CORS, auth policy) a
 
 Model ids use `provider/model`. Bare ids resolve to Anthropic for saved-data and environment compatibility; `MODELS` adds operator-supplied ids; an entry may end in `@target` to copy a known model's record and price or to apply capability profiles. Provider definitions export `PROVIDER` and are imported explicitly by `registry.py`. An existing dialect needs no new protocol adapter. A new wire protocol needs a stream adapter and a `complete()` branch in `dialects.py`.
 
-A provider module's `CAPABILITIES` holds provider defaults, id-prefix families, and exact-model overrides. `registry.capabilities(provider, model)` merges them in that order into the record the dialect drivers read instead of branching on provider or model name: reasoning format, effort levels (off is one), temperature, app tools, hosted search and fetch, vision, and prompt caching. `registry.py` prices each model, with a fallback for unpriced ids; a provider module may export a pricing function that `cost()` applies in place of the flat token rate. Provider-specific request and event details stay with the dialect implementation and its selfchecks.
+A provider module's `CAPABILITIES` holds provider defaults, id-prefix families, and exact-model overrides. `registry.capabilities(provider, model)` merges them in that order into the record the dialect drivers read instead of branching on provider or model name: reasoning format, effort levels (off is one), temperature, app tools, hosted search and fetch, vision, and prompt caching. `registry.py` prices each model, with a fallback for unpriced ids; a provider module may export a pricing function that `cost()` applies in place of the flat token rate. Provider-specific request and event details stay with the dialect implementation.
 
 ### Tools and fetching
 
@@ -211,7 +211,21 @@ pnpm --dir frontend build
 
 ## Checks
 
-Selfchecks are split by owning module under `frontend/src/selfchecks/` and `backend/selfchecks/`.
+Tests live in `backend/tests/` and `frontend/tests/`.
+
+Backend, using the venv from local development:
+
+```sh
+cd backend
+.venv/Scripts/python -m pip install -r requirements-dev.txt
+.venv/Scripts/python -m pytest tests
+```
+
+Frontend:
+
+```sh
+pnpm --dir frontend test
+```
 
 ## Container
 

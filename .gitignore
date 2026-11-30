@@ -18,6 +18,7 @@ backend/static/
 .pi/
 standards/
 /tools/
+/plans/
 CLAUDE.md
 AGENTS.md
 .mcp.json

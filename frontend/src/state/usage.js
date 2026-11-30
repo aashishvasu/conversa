@@ -122,6 +122,27 @@ export function restoreUsagePending(pending) {
   }
 }
 
+export function rollbackResearchUsage(settlement, previousDays, previousPending) {
+  for (const [key, delta] of settlement.deltas) {
+    const [day, model, kind] = key.split('\0')
+    const row = state.days[day]?.[model]?.[kind]
+    const pending = pendingDeltas.get(key)
+    for (const field of Object.keys(blankRow())) {
+      // WHY: subtraction can round an unchanged prior value; concurrent additions still need their delta removed.
+      const before = previousDays[day]?.[model]?.[kind]?.[field] ?? 0
+      const pendingBefore = previousPending.deltas.get(key)?.[field] ?? 0
+      if (row) row[field] = row[field] === before + delta[field] ? before : field === 'usd' ? Number((row[field] - delta[field]).toPrecision(15)) : row[field] - delta[field]
+      if (pending) pending[field] = pending[field] === pendingBefore + delta[field] ? pendingBefore : field === 'usd' ? Number((pending[field] - delta[field]).toPrecision(15)) : pending[field] - delta[field]
+    }
+    if (pending && Object.values(pending).every((value) => value === 0)) pendingDeltas.delete(key)
+    if (row && !previousDays[day]?.[model]?.[kind] && Object.values(row).every((value) => value === 0)) {
+      delete state.days[day][model][kind]
+      if (!Object.keys(state.days[day][model]).length && !previousDays[day]?.[model]) delete state.days[day][model]
+      if (!Object.keys(state.days[day]).length && !previousDays[day]) delete state.days[day]
+    }
+  }
+}
+
 export async function commitUsage(pending) {
   if (pending.replace !== null) {
     await db.usage.clear()

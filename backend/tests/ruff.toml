@@ -1,0 +1,8 @@
+extend = "../pyproject.toml"
+
+[lint]
+extend-select = ["TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"pytest.fixture".msg = "minimal pytest style: no @pytest.fixture; use setup_function/teardown_function or a plain helper"
+"pytest.mark".msg = "minimal pytest style: no pytest.mark, including parametrize; loop over cases in one test"
