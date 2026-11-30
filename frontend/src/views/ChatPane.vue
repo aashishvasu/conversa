@@ -95,7 +95,6 @@ function toggleResearch() {
       const pendingUser = convo.value.messages.slice().reverse().find((m) => m.role === 'user' && m.mode === 'research' && !m.runId)
       if (pendingUser) {
         pendingUser.mode = 'chat'
-        preparing.value = false
         void persistNow()
         runCompletion(convo.value)
       }

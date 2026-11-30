@@ -209,6 +209,24 @@ Production build:
 pnpm --dir frontend build
 ```
 
+## Checks
+
+Tests live in `backend/tests/` and `frontend/tests/`.
+
+Backend, using the venv from local development:
+
+```sh
+cd backend
+.venv/Scripts/python -m pip install -r requirements-dev.txt
+.venv/Scripts/python -m pytest tests
+```
+
+Frontend:
+
+```sh
+pnpm --dir frontend test
+```
+
 ## Container
 
 `Containerfile` builds the frontend, copies `frontend/dist/` into `backend/static/`, and starts the backend. Files in `frontend/public/` ship with the built app.

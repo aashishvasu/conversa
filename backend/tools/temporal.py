@@ -1,7 +1,7 @@
 """Model-callable datetime operations: current time, date math, and differences."""
 
 import calendar
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -11,11 +11,26 @@ from .conversa_tool import ConversaTool, ToolArguments, ToolFailed, ToolOutput
 
 
 class DatetimeArguments(ToolArguments):
-    action: Literal["now", "add", "difference"] = Field(default="now", description="Use 'now' for the current date, time, weekday, year, or timezone-aware current context; 'add' for date math; 'difference' for time between two timestamps.")
-    timezone: str = Field(default="UTC", min_length=1, max_length=64, description="IANA timezone for the operation, for example UTC, America/New_York, Europe/London, or Asia/Kolkata.")
-    datetime: str | None = Field(default=None, max_length=64, description="ISO-8601 start timestamp for action='add' or action='difference'.")
-    target: str | None = Field(default=None, max_length=64, description="ISO-8601 target timestamp for action='difference'.")
-    mode: Literal["elapsed", "calendar"] | None = Field(default=None, description="For action='add': elapsed means fixed seconds; calendar preserves wall-clock dates across DST and month boundaries.")
+    action: Literal["now", "add", "difference"] = Field(
+        default="now",
+        description="Use 'now' for the current date, time, weekday, year, or timezone-aware current context; 'add' for date math; 'difference' for time between two timestamps.",
+    )
+    timezone: str = Field(
+        default="UTC",
+        min_length=1,
+        max_length=64,
+        description="IANA timezone for the operation, for example UTC, America/New_York, Europe/London, or Asia/Kolkata.",
+    )
+    datetime: str | None = Field(
+        default=None, max_length=64, description="ISO-8601 start timestamp for action='add' or action='difference'."
+    )
+    target: str | None = Field(
+        default=None, max_length=64, description="ISO-8601 target timestamp for action='difference'."
+    )
+    mode: Literal["elapsed", "calendar"] | None = Field(
+        default=None,
+        description="For action='add': elapsed means fixed seconds; calendar preserves wall-clock dates across DST and month boundaries.",
+    )
     years: int | None = Field(default=None, description="Calendar years to add for action='add'.")
     months: int | None = Field(default=None, description="Calendar months to add for action='add'.")
     weeks: float | None = Field(default=None, allow_inf_nan=False, description="Weeks to add for action='add'.")
@@ -32,7 +47,18 @@ class DatetimeArguments(ToolArguments):
             raise ValueError(f"unknown or invalid timezone: {self.timezone}") from error
 
         if self.action == "now":
-            deltas = (self.datetime, self.target, self.mode, self.years, self.months, self.weeks, self.days, self.hours, self.minutes, self.seconds)
+            deltas = (
+                self.datetime,
+                self.target,
+                self.mode,
+                self.years,
+                self.months,
+                self.weeks,
+                self.days,
+                self.hours,
+                self.minutes,
+                self.seconds,
+            )
             if any(value is not None for value in deltas):
                 raise ValueError("action 'now' does not accept datetime, target, mode, or delta units")
 
@@ -79,7 +105,7 @@ def _resolve_local(dt: datetime, tz: ZoneInfo) -> datetime:
     if dt.tzinfo is not None:
         return dt.astimezone(tz)
     fold0 = dt.replace(fold=0, tzinfo=tz)
-    round_trip = fold0.astimezone(timezone.utc).astimezone(tz)
+    round_trip = fold0.astimezone(UTC).astimezone(tz)
     if round_trip.replace(tzinfo=None) != dt:
         return round_trip
     return fold0
@@ -130,7 +156,9 @@ async def _run_datetime(arguments: DatetimeArguments) -> ToolOutput:
     if arguments.action == "add":
         assert arguments.datetime is not None
         base_dt = _parse_iso(arguments.datetime, tz)
-        effective_mode = arguments.mode or ("calendar" if (arguments.years is not None or arguments.months is not None) else "elapsed")
+        effective_mode = arguments.mode or (
+            "calendar" if (arguments.years is not None or arguments.months is not None) else "elapsed"
+        )
 
         if effective_mode == "elapsed":
             total_seconds = (
@@ -140,7 +168,7 @@ async def _run_datetime(arguments: DatetimeArguments) -> ToolOutput:
                 + (arguments.days or 0.0) * 86400.0
                 + (arguments.weeks or 0.0) * 604800.0
             )
-            base_utc = base_dt.astimezone(timezone.utc)
+            base_utc = base_dt.astimezone(UTC)
             try:
                 result_utc = base_utc + timedelta(seconds=total_seconds)
             except OverflowError as error:
@@ -184,7 +212,7 @@ async def _run_datetime(arguments: DatetimeArguments) -> ToolOutput:
     assert arguments.target is not None
     start_dt = _parse_iso(arguments.datetime, tz)
     target_dt = _parse_iso(arguments.target, tz)
-    diff_seconds = (target_dt.astimezone(timezone.utc) - start_dt.astimezone(timezone.utc)).total_seconds()
+    diff_seconds = (target_dt.astimezone(UTC) - start_dt.astimezone(UTC)).total_seconds()
     sign = 1 if diff_seconds > 0 else (-1 if diff_seconds < 0 else 0)
     abs_seconds = abs(diff_seconds)
     days = int(abs_seconds // 86400)

@@ -11,6 +11,7 @@ from tools import search as app_search
 from tools.conversa_tool import ToolCall, execute_tool
 from tools.fetch import canonicalize
 from tools.registry import resolve_research_tools
+
 from .parsing import Note, note_from_text, object_from_text
 from .prompts import PROMPTS
 
@@ -22,7 +23,17 @@ NOTE_MAX_TOKENS = 1500
 NOTE_MAX_PAGES = 3
 NOTHING = "NOTHING RELEVANT"
 PAGE_HINT = '\n\nIf you need more of the document, reply with only {"fetch_offset": OFFSET} to read the next window.'
-FATAL_TEXT = ("unauthorized", "forbidden", "401", "403", "credit", "quota", "invalid model", "authentication", "api key")
+FATAL_TEXT = (
+    "unauthorized",
+    "forbidden",
+    "401",
+    "403",
+    "credit",
+    "quota",
+    "invalid model",
+    "authentication",
+    "api key",
+)
 RETRYABLE_TEXT = ("timeout", "timed out", "rate", "429", "502", "503", "504", "connection", "temporarily")
 
 
@@ -56,7 +67,7 @@ async def _retry(call, retries=2):
         except Exception as error:
             if attempt >= retries or not _retryable(error):
                 raise
-            await asyncio.sleep(0.5 * 2 ** attempt)
+            await asyncio.sleep(0.5 * 2**attempt)
 
 
 async def search(query, model_id, limit=8, search_prompt=None, spend=None):
@@ -67,11 +78,15 @@ async def search(query, model_id, limit=8, search_prompt=None, spend=None):
     except Exception:
         if hosted is None:
             raise
-        hits = await _retry(lambda: hosted(query, model, limit, provider, search_prompt or PROMPTS["search"], spend, model_id))
+        hits = await _retry(
+            lambda: hosted(query, model, limit, provider, search_prompt or PROMPTS["search"], spend, model_id)
+        )
     if hits is None:
         if hosted is None:
             raise RuntimeError(f"model {model_id} has no hosted search and no app search key is configured")
-        hits = await _retry(lambda: hosted(query, model, limit, provider, search_prompt or PROMPTS["search"], spend, model_id))
+        hits = await _retry(
+            lambda: hosted(query, model, limit, provider, search_prompt or PROMPTS["search"], spend, model_id)
+        )
     return app_search.filter_hits(hits, limit)
 
 
@@ -80,15 +95,28 @@ async def _search_anthropic(query, model, limit, provider, prompt, spend=None, m
     tools = [
         {"type": tool, "name": "web_search", "max_uses": SEARCH_MAX_USES, "blocked_domains": app_search.BLOCKED_DOMAINS}
     ]
-    message = await providers.CLIENTS[provider].messages.create(model=model, max_tokens=4096, system=prompt, messages=[{"role": "user", "content": query}], tools=tools)
+    message = await providers.CLIENTS[provider].messages.create(
+        model=model, max_tokens=4096, system=prompt, messages=[{"role": "user", "content": query}], tools=tools
+    )
     if spend:
         usage = providers.anthropic_usage(message.usage)
-        spend.add(model_id, usage["input"], usage["output"], usage["cache_read"], usage["cache_write"], usage["search_requests"])
+        spend.add(
+            model_id,
+            usage["input"],
+            usage["output"],
+            usage["cache_read"],
+            usage["cache_write"],
+            usage["search_requests"],
+        )
     hits = []
     for block in message.content:
         if getattr(block, "type", "") == "web_search_tool_result" and isinstance(getattr(block, "content", None), list):
-            hits.extend({"title": getattr(result, "title", None), "url": result.url} for result in block.content if getattr(result, "type", "") == "web_search_result")
-    return hits[:limit * 3]
+            hits.extend(
+                {"title": getattr(result, "title", None), "url": result.url}
+                for result in block.content
+                if getattr(result, "type", "") == "web_search_result"
+            )
+    return hits[: limit * 3]
 
 
 def _responses_hits(response, limit):
@@ -97,17 +125,30 @@ def _responses_hits(response, limit):
         for part in getattr(item, "content", None) or []:
             for annotation in getattr(part, "annotations", None) or []:
                 if providers.field(annotation, "type") == "url_citation" and providers.field(annotation, "url"):
-                    hits.append({"title": providers.field(annotation, "title"), "url": providers.field(annotation, "url")})
+                    hits.append(
+                        {"title": providers.field(annotation, "title"), "url": providers.field(annotation, "url")}
+                    )
             for url in re.findall(r"https?://[^\s<>()\[\]{}\"']+", providers.field(part, "text") or ""):
                 hits.append({"title": None, "url": url.rstrip(".,;:")})
-    return hits[:limit * 3]
+    return hits[: limit * 3]
 
 
 async def _search_responses(query, model, limit, provider, prompt, spend=None, model_id=None):
     tool = providers.capabilities(provider, model)["hosted_search"]
-    response = await providers.CLIENTS[provider].responses.create(model=model, input=providers.responses_input(prompt, [{"role": "user", "content": query}]), max_output_tokens=4096, tools=[{"type": tool}], tool_choice={"type": tool})
+    response = await providers.CLIENTS[provider].responses.create(
+        model=model,
+        input=providers.responses_input(prompt, [{"role": "user", "content": query}]),
+        max_output_tokens=4096,
+        tools=[{"type": tool}],
+        tool_choice={"type": tool},
+    )
     if spend and response.usage:
-        spend.add(model_id, providers.field(response.usage, "input_tokens") or 0, providers.field(response.usage, "output_tokens") or 0, search_requests=1)
+        spend.add(
+            model_id,
+            providers.field(response.usage, "input_tokens") or 0,
+            providers.field(response.usage, "output_tokens") or 0,
+            search_requests=1,
+        )
     return _responses_hits(response, limit)
 
 
@@ -164,7 +205,12 @@ async def _note_windows(question, url, page, note_model, spend, note_prompt):
         if note_obj.gist:
             gists.append(note_obj.gist)
         claims.extend(note_obj.claims)
-        if next_offset is None or note_obj.fetch_offset != next_offset or note_obj.fetch_offset == page.get("offset") or page_index + 1 == NOTE_MAX_PAGES:
+        if (
+            next_offset is None
+            or note_obj.fetch_offset != next_offset
+            or note_obj.fetch_offset == page.get("offset")
+            or page_index + 1 == NOTE_MAX_PAGES
+        ):
             break
         page_deadline = page_deadline or loop.time() + app_fetch.FETCH_DEADLINE
         remaining = page_deadline - loop.time()
@@ -172,7 +218,7 @@ async def _note_windows(question, url, page, note_model, spend, note_prompt):
             break
         try:
             window = await asyncio.wait_for(_page_window(url, question, note_obj.fetch_offset), remaining)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             break
         if window is None:
             break
@@ -191,7 +237,9 @@ def _next_source_id(registry, evidence):
 
 async def reformulate_query(question, brief, model, spend=None):
     system = "You are a research query reformulation specialist. Given a research question and overall brief objective/scope, generate a JSON array containing 2 to 3 distinct, targeted, search-engine optimized query variations to find relevant information. Return ONLY a JSON array of strings. Do not include markdown code block formatting or any other text."
-    prompt = f"Research Question: {question}\nOverall Brief Objective: {brief.get('objective')}\nScope: {brief.get('scope')}"
+    prompt = (
+        f"Research Question: {question}\nOverall Brief Objective: {brief.get('objective')}\nScope: {brief.get('scope')}"
+    )
     try:
         response = await complete(model, system, prompt, max_tokens=300, spend=spend)
         variants = object_from_text(response)
@@ -243,7 +291,9 @@ async def _triage(sources, question, keep, spend):
     )
     prompt = f"Research question: {question}\n\nCandidates:\n" + "\n".join(lines)
     try:
-        text = await complete(providers.DEFAULT_UTILITY_MODEL, system, prompt, max_tokens=TRIAGE_MAX_TOKENS, spend=spend)
+        text = await complete(
+            providers.DEFAULT_UTILITY_MODEL, system, prompt, max_tokens=TRIAGE_MAX_TOKENS, spend=spend
+        )
         picks = _triage_picks(object_from_text(text), keep, len(sources))
     except asyncio.CancelledError:
         raise
@@ -283,14 +333,36 @@ async def _fetch_and_note(source_row, url, question, note_model, spend, note_pro
             except Exception as error:
                 if _fatal_provider(error):
                     raise
-                return {"success": False, "source_id": source_row["id"], "url": url, "final_url": final_url, "error": error, "type": "note", "title": page.get("title") or source_row["title"]}
+                return {
+                    "success": False,
+                    "source_id": source_row["id"],
+                    "url": url,
+                    "final_url": final_url,
+                    "error": error,
+                    "type": "note",
+                    "title": page.get("title") or source_row["title"],
+                }
         except Exception as error:
             if _fatal_provider(error):
                 raise
             return {"success": False, "source_id": source_row["id"], "url": url, "error": error, "type": "general"}
 
 
-async def gather_task(task, brief, search_model, note_model, registry, evidence, seen_urls, limit=6, spend=None, emit=None, search_prompt=None, note_prompt=None, operations=None):
+async def gather_task(
+    task,
+    brief,
+    search_model,
+    note_model,
+    registry,
+    evidence,
+    seen_urls,
+    limit=6,
+    spend=None,
+    emit=None,
+    search_prompt=None,
+    note_prompt=None,
+    operations=None,
+):
     """Run one frontier task and append source-backed evidence to the run registries."""
     question = task["question"]
     reformulations = []
@@ -309,7 +381,9 @@ async def gather_task(task, brief, search_model, note_model, registry, evidence,
     scan_limit = limit * SCAN_MULTIPLIER
     for q in reformulations:
         try:
-            hits = await search(q, search_model, limit=scan_limit, search_prompt=search_prompt or PROMPTS["search"], spend=spend)
+            hits = await search(
+                q, search_model, limit=scan_limit, search_prompt=search_prompt or PROMPTS["search"], spend=spend
+            )
             if hits:
                 sources.extend(hits)
         except Exception as error:
@@ -348,13 +422,21 @@ async def gather_task(task, brief, search_model, note_model, registry, evidence,
         if url in seen_urls:
             continue
         seen_urls.add(url)
-        source_row = {"id": _next_source_id(registry, evidence), "url": url, "title": source.get("title") or url, "task_ids": [task["id"]]}
+        source_row = {
+            "id": _next_source_id(registry, evidence),
+            "url": url,
+            "title": source.get("title") or url,
+            "task_ids": [task["id"]],
+        }
         registry[url] = source_row
         reserved.append((source_row, url))
 
     # Pass 2: Concurrent fetch and note under semaphore
     semaphore = asyncio.Semaphore(FETCH_CONCURRENCY)
-    tasks = [_fetch_and_note(source_row, url, question, note_model, spend, note_prompt or PROMPTS["note"], semaphore) for source_row, url in reserved]
+    tasks = [
+        _fetch_and_note(source_row, url, question, note_model, spend, note_prompt or PROMPTS["note"], semaphore)
+        for source_row, url in reserved
+    ]
     res_list = await asyncio.gather(*tasks)
 
     # Pass 3: Serial updates and evidence appending
@@ -395,7 +477,13 @@ async def gather_task(task, brief, search_model, note_model, registry, evidence,
             else:
                 rows.append({"source_id": source_row["id"], "gap": "nothing relevant"})
             if emit:
-                emit("source", task_id=task["id"], source_id=source_row["id"], url=final_url, evidence_id=rows[-1].get("id"))
+                emit(
+                    "source",
+                    task_id=task["id"],
+                    source_id=source_row["id"],
+                    url=final_url,
+                    evidence_id=rows[-1].get("id"),
+                )
         else:
             for key, value in list(registry.items()):
                 if value is source_row:
@@ -408,4 +496,3 @@ async def gather_task(task, brief, search_model, note_model, registry, evidence,
             rows.append({"url": url, "error": err_str, "source_id": source_row["id"]})
 
     return {"task_id": task["id"], "evidence": rows, "gaps": [] if rows else [f"no usable evidence for {question}"]}
-
