@@ -26,10 +26,7 @@ function baseSettings(overrides = {}) {
   }
 }
 
-// REQ-1: system content is ordered workspace prompts as written, conversation system messages,
-// documents in full under their names, evidence policy, cards, recall, memory; each of
-// send_system_prompt, use_recall, use_memory off removes its part; with send_system_prompt off,
-// workspace documents and cards remain.
+// REQ-1
 test('system content is ordered and each switch removes its part', () => {
   const convo = {
     messages: [
@@ -76,10 +73,7 @@ test('system content is ordered and each switch removes its part', () => {
   expect(noMemory.includes('sentinel-recall-source'), 'use_memory off: recall remains').toBe(true)
 })
 
-// REQ-2: a card fires on whole word in any case, on any comma clause, and only when all & terms
-// appear; not on a longer word containing the phrase; once for several matches; assistant replies
-// are scanned only when enabled; force fires without a match; skip never fires; workspace cards
-// come before conversation cards.
+// REQ-2
 test('cards fire on their triggers and obey force', () => {
   const fire = (cards, messages, scanAssistant) => matchCards(cards, messages, scanAssistant)
 
@@ -102,8 +96,7 @@ test('cards fire on their triggers and obey force', () => {
   expect(combined.indexOf('alpha: WS'), 'workspace before conversation: workspace card first').toBeLessThan(combined.indexOf('beta: CS'))
 })
 
-// REQ-4: add appends a blank card with its own id; a dragged card lands beside its target and
-// takes the target's folder; remove leaves the rest in order.
+// REQ-4
 test('add, reorder, and remove edit the card list', () => {
   const owner = { cards: [{ id: 'a', triggers: 'alpha', content: 'one' }] }
   const before = owner.cards.map((c) => c.id)
@@ -137,7 +130,7 @@ test('add, reorder, and remove edit the card list', () => {
   expect(rm.cards.map((c) => c.id).join(','), 'remove leaves the rest in order').toBe('x,z')
 })
 
-// REQ-7: an image is sent ahead of its message's text on its original turn; an image-only message is sent.
+// REQ-7
 test('images stay on their original turns before text and image-only turns are sent', () => {
   const convo = {
     messages: [
@@ -176,7 +169,7 @@ function cachePromptInput(overrides = {}) {
   return { convo, workspace, docs, settings }
 }
 
-// REQ-8: caching puts prompts and documents in the stable block and cards, recall, memory, and evidence policy in the volatile block; without caching system content is one block.
+// REQ-8
 test('system content splits into stable and volatile cache blocks only when caching is on', () => {
   const stableParts = ['sentinel-workspace-prompt', 'sentinel-conversation-prompt', 'sentinel-document-text']
   const volatileParts = ['sentinel-card-content', 'sentinel-recall-token', 'sentinel-memory-summary', ARTIFACT_INSTRUCTION]
@@ -202,7 +195,7 @@ test('system content splits into stable and volatile cache blocks only when cach
   }
 })
 
-// REQ-9: with structure_system_prompt, system is an object of named parts in chat mode with caching on and off, and in research preparation.
+// REQ-9
 test('structured system parts stay named across cache modes and research preparation', () => {
   const cases = [
     { name: 'chat cache on', use_cache: true, prepare: false },

@@ -11,7 +11,7 @@ function sse(frames) {
   })
 }
 
-// USE-1: calls update the day, model, and kind row; run totals and utility spend retain their own fields.
+// USE-1
 test('usage events and run totals accumulate in their ledger rows', async () => {
   const realFetch = globalThis.fetch
   const realStorage = globalThis.localStorage
@@ -86,7 +86,7 @@ test('usage events and run totals accumulate in their ledger rows', async () => 
   }
 })
 
-// USE-2: usage rows filter by date, merge by model and kind, sort, skip corrupt entries, and missing stored usage is empty.
+// USE-2
 test('usage summaries filter and merge rows and tolerate empty or corrupt storage', async () => {
   const days = {
     '2025-01-01': {

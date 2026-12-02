@@ -1,3 +1,5 @@
+import { briefStatus } from '../state/runs.js'
+
 // Pure client-run transitions. The coordinator owns transport and this module owns durable state changes.
 export function isNoSuchRun(error) {
   return error?.code === 'no_such_run'
@@ -127,12 +129,12 @@ export function applyCancel(run) {
 
 export function applyPrepared(run, prepared) {
   if (prepared.action === 'answer') return 'answer'
-  const brief = prepared.brief || prepared
+  const brief = prepared.brief
   run.prepared = { ...run.prepared, brief }
   run.preparationFailed = false
   run.isPreparing = false
   run.error = null
-  run.status = brief.questions?.length ? 'waiting_for_clarification' : 'starting'
+  run.status = briefStatus(brief)
   run.updatedAt = Date.now()
   return run.status
 }

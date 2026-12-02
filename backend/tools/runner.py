@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 
 from config.constants import DEFAULT_TOOL_MAX_CALLS as DEFAULT_MAX_CALLS
 from config.constants import DEFAULT_TOOL_MAX_ROUNDS as DEFAULT_MAX_ROUNDS
@@ -88,23 +88,27 @@ def artifact_frame(result: ToolResult, fresh_for: int | None) -> dict | None:
 class ToolRunner:
     """Run a request's app tools within fixed round and call budgets."""
 
-    tools: Iterable[ConversaTool]
+    tools: InitVar[Iterable[ConversaTool]]
     max_rounds: int = DEFAULT_MAX_ROUNDS
     max_calls: int = DEFAULT_MAX_CALLS
     rounds: int = 0
     calls: int = 0
     _tools: dict[str, ConversaTool] = field(init=False)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, tools: Iterable[ConversaTool]) -> None:
         if self.max_rounds < 1 or self.max_calls < 1:
             raise ValueError("tool budgets must be positive")
-        self._tools = {tool.name: tool for tool in self.tools}
+        self._tools = {tool.name: tool for tool in tools}
 
     def can_run_round(self) -> bool:
         return self.rounds < self.max_rounds
 
     def disable_tool(self, name: str) -> None:
         self._tools.pop(name, None)
+
+    @property
+    def active_definitions(self) -> list[ConversaTool]:
+        return list(self._tools.values())
 
     async def run(self, calls: list[ToolCall]) -> tuple[list[ToolResult], list[dict]]:
         """Execute calls concurrently, retaining provider order in results and frames."""
@@ -136,5 +140,5 @@ class ToolRunner:
             return error_result(call, "tool_unavailable", "tool is unavailable")
         try:
             return await execute_tool(tool, call)
-        except Exception:
+        except Exception:  # noqa: BLE001 - any tool failure becomes a tool_error result, never a crashed turn
             return error_result(call, "tool_error", "tool execution failed")

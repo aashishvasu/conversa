@@ -84,8 +84,7 @@ async def stream_chat(
     search_selected = "search_web" in selected_tools
     fetch_selected = "fetch_url" in selected_tools
 
-    active_tools = dict(selected_tools)
-    runner = ToolRunner(list(active_tools.values()), max_tool_rounds, max_tool_calls) if active_tools else None
+    runner = ToolRunner(list(selected_tools.values()), max_tool_rounds, max_tool_calls) if selected_tools else None
 
     search_fallback_blocked = False
     fetch_fallback_blocked = False
@@ -103,7 +102,7 @@ async def stream_chat(
             response = None
             calls = []
             kwargs = {
-                "app_tools": list(active_tools.values()) if active_tools else None,
+                "app_tools": (runner and runner.active_definitions) or None,
                 "hosted_search": hosted_search_enabled,
             }
             if dialect == "anthropic":
@@ -125,13 +124,15 @@ async def stream_chat(
                     if frame.get("error") is not None:
                         if usages:
                             yield _usage_frame(provider, model, usages, generations)
-                        yield error_frame(frame["error"], code=frame.get("code"), retryable=frame.get("retryable"))
+                        # A dialect frame with a code already resolved its message through error_frame (e.g. a refusal's
+                        # wording); a bare frame is an untrusted dialect string that must be safe-mapped here.
+                        yield frame if frame.get("code") is not None else error_frame(frame["error"])
                         return
                     yield frame
             if response is None:
                 if usages:
                     yield _usage_frame(provider, model, usages, generations)
-                yield error_frame("provider_error", code="provider_error")
+                yield error_frame("stream_interrupted", code="stream_interrupted", retryable=True)
                 return
             finish_reason = _finish_reason(response)
             # Hosted web tools bypass the runner, so their provenance is normalized straight off the provider response.
@@ -158,7 +159,6 @@ async def stream_chat(
                 input_items = _responses_continuation(input_items or [], response, results)
 
             if budget_exhausted:
-                active_tools.clear()
                 runner = None
                 hosted_search_enabled = False
                 hosted_fetch_enabled = False
@@ -169,7 +169,6 @@ async def stream_chat(
                             search_fallback_blocked = True
                             hosted_search_enabled = False
                         elif result.error == "tool_unavailable":
-                            active_tools.pop("search_web", None)
                             runner.disable_tool("search_web")
                             if search_selected and not search_fallback_blocked and allow_hosted_tools:
                                 hosted_search_enabled = True
@@ -178,12 +177,10 @@ async def stream_chat(
                             fetch_fallback_blocked = True
                             hosted_fetch_enabled = False
                         elif result.error == "tool_unavailable":
-                            active_tools.pop("fetch_url", None)
                             runner.disable_tool("fetch_url")
                             if fetch_selected and not fetch_fallback_blocked and allow_hosted_tools:
                                 hosted_fetch_enabled = True
                     elif result.error == "tool_unavailable":
-                        active_tools.pop(result.name, None)
                         runner.disable_tool(result.name)
 
         if usages:

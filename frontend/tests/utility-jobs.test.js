@@ -3,6 +3,7 @@ import { insertGeneratedCards } from '../src/prompt/cardMutations.js'
 import { parseGeneratedCards } from '../src/prompt/cards.js'
 import { generateTitle } from '../src/jobs/titles.js'
 import { refreshMemory } from '../src/jobs/memory.js'
+import { sendWindow } from '../src/prompt/payload.js'
 
 // Sentinels planted in the model replies; each must land as the content of exactly one card.
 const CARD_CASES = [
@@ -33,7 +34,7 @@ const ERROR_CASES = [
   ['no usable entries', '[123, "card", null]'],
 ]
 
-// UTIL-4: generated cards are read out of the model's reply and each inserted card gets its own id.
+// UTIL-4
 test('generated cards are read out of the model reply and inserted with their own ids', () => {
   const seenIds = new Set()
   for (const c of CARD_CASES) {
@@ -68,7 +69,7 @@ function stream(frames) {
   })
 }
 
-// UTIL-3: successful memory refresh summarizes summarize_n turns above the send window and records coverage; failure leaves existing memory unchanged.
+// UTIL-3
 test('memory refresh summarizes the configured window and preserves memory on failure', async () => {
   const realFetch = globalThis.fetch
   const realStorage = globalThis.localStorage
@@ -112,6 +113,7 @@ test('memory refresh summarizes the configured window and preserves memory on fa
     for (const index of [0, 1, 2, 6, 7]) expect(transcript.includes(`sentinel-turn-${index}`), `successful refresh excludes turn outside summary window ${index}`).toBe(false)
     expect(convo.memory, 'successful refresh stores the trimmed summary').toBe('sentinel-new-memory')
     expect(convo.memoryCount, 'successful refresh records covered message count').toBe(6)
+    expect(sendWindow(convo, settings)[0].id, 'request window starts where the summary coverage ends').toBe('turn-6')
     expect(requests[0].enabled_tools, 'memory request carries no tools').toEqual([])
 
     fail = true

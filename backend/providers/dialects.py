@@ -140,8 +140,10 @@ def response_frame(event: object) -> dict | None:
     if event_type == "response.output_item.done":
         item = field(event, "item")
         content = field(item, "content")
-        if isinstance(content, list) and any(field(part, "type") == "refusal" for part in content):
-            return error_frame("refusal", code="provider_error")
+        if isinstance(content, list):
+            refusals = [field(part, "refusal") for part in content if field(part, "type") == "refusal"]
+            if refusals:
+                return error_frame({"code": "refusal", "message": next(filter(None, refusals), None)})
         action = field(item, "action") if field(item, "type") == "web_search_call" else None
         if action is not None:
             if field(action, "type") == "open_page":
@@ -156,7 +158,9 @@ def response_frame(event: object) -> dict | None:
     if event_type == "response.incomplete":
         details = field(field(event, "response"), "incomplete_details")
         reason = field(details, "reason") or "unspecified"
-        # output-cap truncation keeps the partial text, matching Anthropic's max_tokens stop, every other incomplete reason leaves no usable output and stays an error.
+        # content_filter refuses the reply, so it is a refusal like the chat-completions signal; only output-cap truncation keeps the partial text.
+        if reason == "content_filter":
+            return error_frame({"code": "refusal"})
         return None if reason == "max_output_tokens" else {"error": f"incomplete response: {reason}"}
     if event_type == "response.failed":
         error = field(field(event, "response"), "error")
@@ -240,10 +244,13 @@ async def _anthropic_stream(
             if frame := anthropic_frame(event):
                 yield frame
         message = await stream.get_final_message()
-    if message is None:
-        yield error_frame("provider_error", code="provider_error")
+    if field(message, "stop_reason") is None:
+        yield error_frame("stream_interrupted", code="stream_interrupted", retryable=True)
         return
     yield {"_usage": anthropic_usage(message.usage)}
+    if field(message, "stop_reason") == "refusal":
+        yield error_frame({"code": "refusal"})
+        return
     parsed_calls = anthropic_tool_calls(message)
     yield {
         "_response": message,
@@ -383,7 +390,7 @@ async def _responses_stream(
         yield failure
         return
     if not terminal:
-        yield error_frame("provider_error", code="provider_error")
+        yield error_frame("stream_interrupted", code="stream_interrupted", retryable=True)
         return
     parsed_calls = responses_tool_calls(response) if completed and response else []
     yield {
@@ -411,15 +418,21 @@ async def _chat_completions_stream(
     deltas = _ChatCompletionsToolDeltas()
     response = None
     failure = None
+    refusal_text = None
     try:
         async for chunk in stream:
             deltas.add(chunk)
             choices = field(chunk, "choices")
+            delta = field(choices[0], "delta") if isinstance(choices, list) and choices else None
             reason = field(choices[0], "finish_reason") if isinstance(choices, list) and choices else None
+            if refusal := field(delta, "refusal"):
+                refusal_text = refusal
             if reason is not None:
                 response = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason, message=deltas.message())])
                 if reason == "content_filter":
-                    failure = error_frame("provider_error", code="provider_error")
+                    failure = error_frame({"code": "refusal"})
+                elif refusal_text:
+                    failure = error_frame({"code": "refusal", "message": refusal_text})
             if usage := chat_completion_usage(chunk):
                 yield {"_usage": usage}
             if failure is None:
@@ -431,7 +444,7 @@ async def _chat_completions_stream(
     if failure:
         yield failure
     elif response is None:
-        yield error_frame("provider_error", code="provider_error")
+        yield error_frame("stream_interrupted", code="stream_interrupted", retryable=True)
     else:
         yield {"_response": response, "_tool_calls": deltas.parsed()}
 
@@ -457,40 +470,19 @@ def complete_messages_kwargs(
     return chat_completions_kwargs(model, openai_messages(messages, False), system, max_tokens)
 
 
-async def complete_messages(
-    model_id: str, system: str | list[str] | None, messages: list[dict], max_tokens: int = 2048, effort: str = ""
+async def _run_completion(
+    model_id: str,
+    system: str | list[str] | None,
+    messages: list[dict],
+    max_tokens: int,
+    effort: str,
+    spend: Any | None,
 ) -> str:
-    """Complete an already assembled conversation without flattening its context."""
     provider, model = resolve_model(model_id)
     api = CLIENTS[provider]
     kwargs = complete_messages_kwargs(provider, model, messages, system, max_tokens, effort)
-    if PROVIDERS[provider]["dialect"] == "anthropic":
-        async with api.messages.stream(**kwargs) as stream:
-            message = await stream.get_final_message()
-        return "".join(block.text for block in message.content if block.type == "text").strip()
-    if PROVIDERS[provider]["dialect"] == "responses":
-        response = await api.responses.create(**kwargs)
-        return (response.output_text or "").strip()
-    response = await api.chat.completions.create(**kwargs)
-    return (response.choices[0].message.content or "").strip()
-
-
-async def complete(
-    model_id: str,
-    system: str | list[str] | None,
-    prompt: str,
-    max_tokens: int = 2048,
-    effort: str = "",
-    spend: Any | None = None,
-) -> str:
-    provider, model = resolve_model(model_id)
-    entry = PROVIDERS[provider]
-    api = CLIENTS[provider]
-    if entry["dialect"] == "anthropic":
-        kwargs = {"model": model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]}
-        if system:
-            kwargs["system"] = system
-        apply_thinking(kwargs, effort, max_tokens)
+    dialect = PROVIDERS[provider]["dialect"]
+    if dialect == "anthropic":
         async with api.messages.stream(**kwargs) as stream:
             message = await stream.get_final_message()
         if spend:
@@ -504,21 +496,32 @@ async def complete(
                 usage["search_requests"],
             )
         return "".join(block.text for block in message.content if block.type == "text").strip()
-    if entry["dialect"] == "responses":
-        kwargs = {
-            "model": model,
-            "input": responses_input(system, [{"role": "user", "content": prompt}]),
-            "max_output_tokens": max_tokens,
-        }
-        _effort_reasoning(kwargs, provider, model, effort, max_tokens)
+    if dialect == "responses":
         response = await api.responses.create(**kwargs)
         if spend and response.usage:
             usage = responses_usage_from(response.usage)
             spend.add(model_id, usage["input"], usage["output"], usage["cache_read"], usage["cache_write"])
         return (response.output_text or "").strip()
-    kwargs = chat_completions_kwargs(model, [{"role": "user", "content": prompt}], system, max_tokens)
     response = await api.chat.completions.create(**kwargs)
     if spend and response.usage:
         usage = chat_completion_usage_from(response.usage)
         spend.add(model_id, usage["input"], usage["output"], usage["cache_read"], usage["cache_write"])
     return (response.choices[0].message.content or "").strip()
+
+
+async def complete_messages(
+    model_id: str, system: str | list[str] | None, messages: list[dict], max_tokens: int = 2048, effort: str = ""
+) -> str:
+    """Complete an already assembled conversation without flattening its context."""
+    return await _run_completion(model_id, system, messages, max_tokens, effort, spend=None)
+
+
+async def complete(
+    model_id: str,
+    system: str | list[str] | None,
+    prompt: str,
+    max_tokens: int = 2048,
+    effort: str = "",
+    spend: Any | None = None,
+) -> str:
+    return await _run_completion(model_id, system, [{"role": "user", "content": prompt}], max_tokens, effort, spend)

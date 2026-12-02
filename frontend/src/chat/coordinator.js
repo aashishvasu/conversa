@@ -194,12 +194,12 @@ async function run(convo, message, turnId, payload, settings, controller, view) 
         const partial = reactive(newDraft())
         partial.content = view.content ?? message.content ?? ''
         partial.artifacts = [...(view.artifacts ?? message.artifacts ?? [])]
-        partial.error = publicError({ error: originalError?.message || error.message, code: 'unavailable', retryable: true })
+        partial.error = publicError({ error: originalError?.message || error.message, code: 'unavailable' })
         await finish(convo, message, turnId, partial, received ? 'gone' : 'error', settings)
         return
       }
       if (first && error.status) {
-        draft.error = publicError({ error: error.message, code: error.code ?? 'http', retryable: false })
+        draft.error = publicError({ error: error.message, code: error.code ?? 'http' })
         draft.outcome = 'failed'
         await finish(convo, message, turnId, draft, 'error', settings)
         return

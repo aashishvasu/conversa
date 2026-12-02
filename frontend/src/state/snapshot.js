@@ -1,4 +1,4 @@
-import { persistNow, resetRemovedImages, seedRunEventCounts, startWatching, state } from './persistence.js'
+import { groupRunEvents, orderMessages, persistNow, resetRemovedImages, seedRunEventCounts, startWatching, state } from './persistence.js'
 import { db } from './db.js'
 import { createTransfer } from '../api/client.js'
 import { activePane, cloneWithNewIds, conversations, currentId } from './conversations.js'
@@ -38,29 +38,9 @@ function addMissing(target, values) {
   return added
 }
 
-// messageIds drives the message array, recovered strays join by createdAt, mirroring ensureLoaded so an export agrees with a loaded conversation.
-function orderedMessages(rows, messageIds) {
-  const byId = new Map(rows.map((m) => [m.id, m]))
-  const listed = new Set(messageIds || [])
-  const ordered = [...(messageIds || [])].map((id) => byId.get(id)).filter(Boolean)
-  const strays = rows.filter((m) => !listed.has(m.id)).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-  return [...ordered, ...strays]
-}
-
 // A full export reads the tables, not memory: a summary conversation (no messages in memory) still contributes its rows.
 async function orderedConversationRows() {
   return db.conversations.orderBy('createdAt').reverse().toArray()
-}
-
-// runEvents are append-only rows whose auto-key is the arrival order; a server's seq can repeat across a restart, so it stays data and never drives the read order.
-function runsWithEvents(runRows, eventRows) {
-  const byRun = new Map()
-  for (const row of eventRows) {
-    const { key, runId, ...event } = row
-    if (byRun.has(runId)) byRun.get(runId).push(event)
-    else byRun.set(runId, [event])
-  }
-  return runRows.map((r) => ({ ...r, events: byRun.get(r.id) || [] }))
 }
 
 // Everything IndexedDB holds that is the user's, not the deployment's: conversations, workspaces, docs, runs, edited settings, and the usage ledger.
@@ -72,7 +52,7 @@ async function buildExport(id, settings) {
     const row = await db.conversations.get(id)
     if (!row) return wire(data)
     const messageRows = await db.messages.where('convoId').equals(id).toArray()
-    const messages = orderedMessages(messageRows, row.messageIds)
+    const messages = orderMessages(messageRows, row.messageIds)
     const imageIds = [...new Set(messages.flatMap((m) => m.imageIds || []))]
     data.conversations = [{ ...row, messages }]
     data.docs = (row.docIds?.length ? await db.docs.bulkGet(row.docIds) : []).filter(Boolean)
@@ -81,11 +61,11 @@ async function buildExport(id, settings) {
     const rows = await orderedConversationRows()
     const messagesByConvo = new Map()
     for (const row of rows) messagesByConvo.set(row.id, await db.messages.where('convoId').equals(row.id).toArray())
-    data.conversations = rows.map((row) => ({ ...row, messages: orderedMessages(messagesByConvo.get(row.id) || [], row.messageIds) }))
+    data.conversations = rows.map((row) => ({ ...row, messages: orderMessages(messagesByConvo.get(row.id) || [], row.messageIds) }))
     data.workspaces = await db.workspaces.toArray()
     data.docs = await db.docs.toArray()
     data.images = await db.images.toArray()
-    data.runs = runsWithEvents(await db.runs.toArray(), await db.runEvents.toArray())
+    data.runs = groupRunEvents(await db.runs.toArray(), await db.runEvents.toArray())
     data.settings = settings
     data.usage = await usageDaysFromTable()
     data.prefs = snapshotPrefs()

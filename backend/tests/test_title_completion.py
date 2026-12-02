@@ -40,14 +40,6 @@ def test_title_completion_joins_trims_and_rejects_incomplete_streams():
                         assert requests[0].get("reasoning", {}).get("effort") == "medium", (
                             f"case {case} reasoning: {requests}"
                         )
-                elif dialect == "anthropic" and scenario == "no_terminal":
-                    # Per-dialect drift: the SDK returns the truncated stream's accumulated text as a completed title.
-                    assert response.status_code == 200, f"case {case}: {response.text}"
-                    result = response.json()
-                    assert "Alpha" in result.get("text", "") and "Beta" in result.get("text", ""), (
-                        f"case {case} partial title: {result}"
-                    )
-                    assert result["text"] == result["text"].strip(), f"case {case} trimmed: {result}"
                 else:
                     assert response.status_code == 502, f"case {case}: {response.text}"
                     detail = response.json().get("detail", {})

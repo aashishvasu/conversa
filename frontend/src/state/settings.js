@@ -1,4 +1,6 @@
-import { globalSettings } from './store.js'
+import { ref } from 'vue'
+import { isLoaded, markMetaWrite, scheduleFlush } from './persistence.js'
+import { conversations, createConversation, currentId } from './conversations.js'
 
 // The settings surface: which keys exist per owner, and how an owner resolves against the global defaults.
 
@@ -44,17 +46,56 @@ export const RESEARCH_MODEL_FIELDS = [
 ]
 
 export const TOOL_FIELDS = [
-  { key: 'tool_web_search', tool: 'search_web' },
-  { key: 'tool_fetch_url', tool: 'fetch_url' },
-  { key: 'tool_datetime', tool: 'datetime' },
-  { key: 'tool_calculator', tool: 'calculator' },
-  { key: 'tool_random', tool: 'random' },
+  { key: 'tool_web_search', tool: 'search_web', labelKey: 'settings.toolWebSearch', helpKey: 'settings.toolWebSearchHelp' },
+  { key: 'tool_fetch_url', tool: 'fetch_url', labelKey: 'settings.toolFetchUrl', helpKey: 'settings.toolFetchUrlHelp' },
+  { key: 'tool_datetime', tool: 'datetime', labelKey: 'settings.toolDatetime' },
+  { key: 'tool_calculator', tool: 'calculator', labelKey: 'settings.toolCalculator' },
+  { key: 'tool_random', tool: 'random', labelKey: 'settings.toolRandom' },
 ]
 
 // The one definition of the thinking-effort lever, rendered by the composer toolbar and both settings panels.
 // Values go to the API as output_config.effort, and the backend maps them to token budgets for pre-4.6 models.
 // Adding a level here surfaces it in all three places. Anthropic also has 'xhigh' which remains unadded.
 export const EFFORT_LEVELS = ['', 'low', 'medium', 'high', 'max']
+
+export const globalSettings = ref(null)
+let savedGlobal = null
+let serverDefaults = null
+
+export function persistGlobal() {
+  savedGlobal = { ...globalSettings.value }
+  markMetaWrite('global', savedGlobal)
+  scheduleFlush()
+}
+export function resetGlobalSettings() {
+  savedGlobal = null
+  globalSettings.value = { ...serverDefaults }
+  if (isLoaded()) {
+    markMetaWrite('global', null)
+    scheduleFlush()
+  }
+}
+export function setGlobalSettings(defaults) {
+  serverDefaults = { ...defaults }
+  // Server defaults seed any missing keys; the user's saved edits win.
+  globalSettings.value = { ...serverDefaults, ...(savedGlobal || {}) }
+  if (currentId.value) return
+  // Open the first real conversation, never a template; if there are none, start fresh.
+  currentId.value = conversations.value[0]?.id
+  if (!currentId.value) createConversation()
+}
+// The saved global row read from storage at boot; exports write this, not the merged working value.
+export function applySavedGlobal(saved) {
+  savedGlobal = saved
+}
+export function savedGlobalSettings() {
+  return savedGlobal
+}
+// restoreData writes the meta.global row inside its own transaction, so this callback only updates the in-memory saved settings.
+export function applyRestoredSettings(settings) {
+  savedGlobal = settings
+  if (globalSettings.value) globalSettings.value = { ...globalSettings.value, ...(savedGlobal || {}) }
+}
 
 // A per-owner override falls back to the global default per key.
 // `??` so an explicit false/0 override is respected; only null/undefined inherits.

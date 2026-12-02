@@ -5,20 +5,18 @@ export function newDraft() {
   return { content: '', trace: [], artifacts: [], usage: null, error: null, outcome: null, finishReason: null }
 }
 
-// Accept the legacy string error and the additive {code,message,retryable} shape.
+// Accept the legacy string error and the additive {code,message} shape.
 export function publicError(frame) {
   const raw = frame.error
   if (raw && typeof raw === 'object') {
     return {
       code: raw.code ?? frame.code ?? 'unknown',
       message: typeof raw.message === 'string' ? raw.message : '',
-      retryable: raw.retryable ?? frame.retryable ?? false,
     }
   }
   return {
     code: frame.code ?? 'unknown',
     message: typeof raw === 'string' ? raw : '',
-    retryable: frame.retryable ?? false,
   }
 }
 

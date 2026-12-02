@@ -1,8 +1,10 @@
-"""Public error values: stable code, the provider's message, retryable flag.
+"""Public error values: stable code, clean message, retryable flag.
 
-The provider's human-readable error message is forwarded so the user sees the
-real reason; raw upstream bodies, request ids and credential-bearing details are
-stripped. The owning layer logs the full diagnostic once.
+A provider failure resolves to a stable code and an app-authored clean message.
+The provider's raw explanation stays server-side, where the owning layer logs
+it, so no upstream body, request id, or credential reaches the browser frame.
+Frame callers may pass an explicit message to show verbatim, such as a
+refusal's own wording.
 """
 
 _SAFE_MESSAGES = {
@@ -10,9 +12,12 @@ _SAFE_MESSAGES = {
     "rate_limited": "the provider rate limit was reached",
     "provider_balance": "the provider account has insufficient balance",
     "provider_unavailable": "the provider is unavailable",
+    "provider_rejected": "the provider rejected the request",
     "network": "the connection to the provider failed",
     "internal": "the reply failed",
     "provider_error": "the provider reported a failure",
+    "refusal": "the model declined to answer",
+    "stream_interrupted": "the response was interrupted before it finished",
     "unknown": "the reply failed",
 }
 
@@ -25,17 +30,19 @@ def classify(error) -> tuple[str, bool]:
         return "rate_limited", True
     if status == 402:
         return "provider_balance", False
+    if status in (400, 404, 413, 422):
+        return "provider_rejected", False
     if isinstance(status, int) and 500 <= status < 600:
         return "provider_unavailable", True
     if isinstance(error, (TimeoutError, ConnectionError)):
         return "network", True
+    # Anthropic SSE errors raise through APIStatusError with status 200 and the error body in error.body.
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        error_type = body.get("error", {}).get("type")
+        if error_type in ("overloaded_error", "api_error"):
+            return "provider_unavailable", True
     return "internal", False
-
-
-def _provider_message(error) -> str | None:
-    # The SDK exception's .message is the provider's own reason; .body and .request_id hold the raw envelope we strip.
-    message = getattr(error, "message", None)
-    return message.strip() if isinstance(message, str) and message.strip() else None
 
 
 def public_error(error, code: str | None = None, retryable: bool | None = None) -> dict:
@@ -51,8 +58,11 @@ def public_error(error, code: str | None = None, retryable: bool | None = None) 
         resolved = code or resolved
         if retryable is not None:
             retry = retryable
-        message = _provider_message(error) or _SAFE_MESSAGES.get(resolved, _SAFE_MESSAGES["unknown"])
-        return {"code": resolved, "message": message, "retryable": retry}
+        return {
+            "code": resolved,
+            "message": _SAFE_MESSAGES.get(resolved, _SAFE_MESSAGES["unknown"]),
+            "retryable": retry,
+        }
     # A bare string is an untrusted provider reason, not a safe message; never echo it.
     resolved = code or "provider_error"
     return {

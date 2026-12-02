@@ -21,7 +21,7 @@ afterEach(() => {
 
 const jsonResponse = (body, status = 200) => ({ status, ok: status < 300, json: async () => body })
 
-// AUTH-5: on a 401 from any API call, the browser client drops its stored token.
+// AUTH-5
 test('a 401 from any API call drops the stored token', async () => {
   const calls = [
     ['fetchSettings', () => fetchSettings()],

@@ -49,6 +49,7 @@ DEFAULT_MAX_SECONDS = RESEARCH_MAX_SECONDS
 MIN_EVIDENCE = RESEARCH_MIN_EVIDENCE
 
 REPORT_RESERVE = 2
+MAX_TASK_ATTEMPTS = 3
 
 
 def _max_calls_for(max_sources):
@@ -59,13 +60,28 @@ class RunLimitError(Exception):
     pass
 
 
-def _reopen_failed_tasks(data):
-    supported = {
-        task_id for item in data["evidence"] for task_id in (item.get("task_ids") or [item.get("task_id")]) if task_id
+def _evidence_task_ids(data):
+    return {
+        task_id
+        for item in data.get("evidence", [])
+        for task_id in (item.get("task_ids") or [item.get("task_id")])
+        if task_id
     }
+
+
+def _reopenable_task(supported, task):
+    return (
+        task.get("status") == "pruned"
+        and task.get("id") not in supported
+        and task.get("attempts", 0) < MAX_TASK_ATTEMPTS
+    )
+
+
+def _reopen_failed_tasks(data):
+    supported = _evidence_task_ids(data)
     completed = data["operations"].setdefault("completed", {})
     for task in data["frontier"]:
-        if task.get("status") == "pruned" and task.get("id") not in supported and task.get("attempts", 0) < 3:
+        if _reopenable_task(supported, task):
             task["status"] = "pending"
             completed.pop(task.get("operation_id"), None)
             query = " ".join(task.get("question", "").lower().split())
@@ -75,19 +91,34 @@ def _reopen_failed_tasks(data):
 def checkpoint_actionable(data):
     """Whether a restart can make progress: a live or reopenable task, or evidence to finish from.
 
-    Mirrors _reopen_failed_tasks eligibility without mutating. A checkpoint with neither is the
+    Reads eligibility without mutating. A checkpoint with neither is the
     permanently-pruned dead end, so the client must not offer a retry that can only re-error.
     """
-    supported = {
-        tid for item in data.get("evidence", []) for tid in (item.get("task_ids") or [item.get("task_id")]) if tid
-    }
+    supported = _evidence_task_ids(data)
     for task in data.get("frontier", []):
         status = task.get("status")
         if status in ("pending", "running"):
             return True
-        if status == "pruned" and task.get("id") not in supported and task.get("attempts", 0) < 3:
+        if _reopenable_task(supported, task):
             return True
     return bool(data.get("evidence"))
+
+
+def _global_budget_stopped(run):
+    """Refresh elapsed and calls, then stop when a global research budget is spent, recording one breaker and gap."""
+    budget = run.data["budgets"]
+    budget["elapsed"] = run.prior_elapsed + time.monotonic() - run.started_at
+    run.update_calls()
+    if (
+        budget["elapsed"] >= run.max_elapsed
+        or budget["calls"] >= run.max_calls - REPORT_RESERVE
+        or len(run.sources) >= run.max_sources
+    ):
+        run.emit("breaker", branch="global", message="research budget reached")
+        if "research stopped at a global breaker" not in run.data["gaps"]:
+            run.data["gaps"].append("research stopped at a global breaker")
+        return True
+    return False
 
 
 def _brief(value):
@@ -239,7 +270,7 @@ async def _coordinator(run, results):
     response = await complete(run.models["report"], system, prompt, max_tokens=3000, spend=run.spend)
     try:
         value = object_from_text(response)
-    except Exception:
+    except Exception:  # noqa: BLE001 - unparseable model output becomes None for validation
         value = None
     if not _valid_coord(value):
         repair = await complete(
@@ -251,7 +282,7 @@ async def _coordinator(run, results):
         )
         try:
             value = object_from_text(repair)
-        except Exception:
+        except Exception:  # noqa: BLE001 - unparseable model output becomes None for validation
             value = None
     if not _valid_coord(value):
         raise ValueError("coordinator returned an invalid transition")
@@ -364,9 +395,8 @@ def _update_coverage_ledger(run, evidence_record):
     for item in run.brief.get("scope", []):
         ids = ledger.setdefault(item, [])
         tokens = _scope_tokens(item)
-        if not tokens or (tokens & ev_tokens):
-            if evidence_id not in ids:
-                ids.append(evidence_id)
+        if (not tokens or (tokens & ev_tokens)) and evidence_id not in ids:
+            ids.append(evidence_id)
 
 
 def _validate_theory(theory_val, current_theory, wave):
@@ -548,7 +578,7 @@ async def _write(run):
     run.checkpoint()
     try:
         report, gaps = await verify_and_correct(draft, run.brief, run.evidence, run.models["report"], run.spend)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - verification failure becomes a gap, not a failed run
         run.data["gaps"].append(f"citation verification failed: {error}")
         run.payload = report_payload(
             run.title, draft, run.evidence, run.sources, run.data["gaps"], run.data["decisions"]
@@ -578,22 +608,8 @@ async def _run(run):
                 "breaker", branch="restart", message="restart found no pending tasks; finishing from the checkpoint"
             )
         no_progress = run.data["budgets"].get("no_progress", 0)
-        max_elapsed = run.max_elapsed
-        max_calls = run.max_calls
-        max_sources = run.max_sources
         for wave in range(MAX_WAVES):
-            elapsed = run.prior_elapsed + time.monotonic() - run.started_at
-            budget = run.data["budgets"]
-            budget["elapsed"] = elapsed
-            run.update_calls()
-            if (
-                elapsed >= max_elapsed
-                or budget["calls"] >= max_calls - REPORT_RESERVE
-                or len(run.sources) >= max_sources
-            ):
-                run.emit("breaker", branch="global", message="research budget reached")
-                if "research stopped at a global breaker" not in run.data["gaps"]:
-                    run.data["gaps"].append("research stopped at a global breaker")
+            if _global_budget_stopped(run):
                 break
             pending = [task for task in run.frontier if task.get("status") == "pending"]
             if not pending:
@@ -607,7 +623,7 @@ async def _run(run):
                     run.emit("task_pruned", task=deepcopy(task), message="same normalized query used twice")
                     run.emit("breaker", task_id=task["id"], branch="query", message="same normalized query used twice")
                     continue
-                if task.get("attempts", 0) >= 3:
+                if task.get("attempts", 0) >= MAX_TASK_ATTEMPTS:
                     task["status"] = "pruned"
                     run.emit("task_pruned", task=deepcopy(task), message="task attempt ceiling reached")
                     run.emit("breaker", task_id=task["id"], branch="task", message="task attempt ceiling reached")
@@ -626,6 +642,7 @@ async def _run(run):
             if not selected:
                 break
             run.emit("wave", number=wave + 1, task_ids=[task["id"] for task in selected])
+            budget = run.data["budgets"]
             budget.setdefault("fallback_calls", 0)
             budget["fallback_calls"] += len(selected)
             run.update_calls()
@@ -684,16 +701,7 @@ async def _run(run):
                 no_progress = 0
                 run.data["budgets"]["no_progress"] = 0
             run.checkpoint()
-            budget["elapsed"] = run.prior_elapsed + time.monotonic() - run.started_at
-            run.update_calls()
-            if (
-                budget["elapsed"] >= max_elapsed
-                or budget["calls"] >= max_calls - REPORT_RESERVE
-                or len(run.sources) >= max_sources
-            ):
-                run.emit("breaker", branch="global", message="research budget reached")
-                if "research stopped at a global breaker" not in run.data["gaps"]:
-                    run.data["gaps"].append("research stopped at a global breaker")
+            if _global_budget_stopped(run):
                 break
             if no_progress >= 2:
                 run.emit("breaker", branch="global", message="two consecutive waves made no progress")
@@ -703,7 +711,7 @@ async def _run(run):
             try:
                 decision = await _coordinator(run, results)
                 run.update_calls()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - coordinator failure becomes a breaker and gap
                 run.emit("breaker", branch="coordinator", message=str(error))
                 run.data["gaps"].append(f"coordinator stopped gathering: {error}")
                 break
@@ -721,7 +729,7 @@ async def _run(run):
             return
         try:
             await _write(run)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - write failure becomes a terminal error status
             run.status = "error"
             run.phase = "writing"
             run.error = f"report stage failed: {error}"
@@ -733,7 +741,7 @@ async def _run(run):
         run.emit("cancelled")
         run.checkpoint()
         raise
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any run failure becomes a terminal error status
         run.status = "error"
         run.phase = "error"
         run.error = str(error)

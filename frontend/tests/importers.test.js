@@ -4,7 +4,7 @@ import edges from './fixtures/nextchat-edges.json' with { type: 'json' }
 import maskBackup from './fixtures/nextchat-mask.json' with { type: 'json' }
 import { convertImport } from '../src/state/importers.js'
 
-// IMP-1: a NextChat backup imports sessions, templates, dates, memory and pinned context; unsupported content is reported or omitted.
+// IMP-1
 test('NextChat backups import supported sessions and report dropped content', () => {
   const source = structuredClone(chats)
   source['access-control'].accessCode = 'sentinel-secret-access-code'

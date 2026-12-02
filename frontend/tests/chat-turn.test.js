@@ -92,10 +92,11 @@ test('streamed chat settles text, evidence, trace and endings', async () => {
     expect(trace.some((entry) => entry.type === 'results' && entry.links.some((link) => link.url === 'https://example.com/sentinel')), 'search: links retained').toBe(true)
     expect(trace.some((entry) => entry.type === 'tool' && entry.text.includes('sentinel-tool')), 'tool: trace retained').toBe(true)
     for (const [name, error] of [['string', 'sentinel-string-error'], ['structured', { code: 'sentinel-code', message: 'sentinel-structured-error' }]]) {
-      const reply = await send(name, [{ text: 'partial' }, { error }])
+      const reply = await send(name, [{ text: 'partial' }, { error, retryable: true }])
       expect(reply.content, `${name} error: text retained separately`).toBe('partial')
       expect(reply.generation.status, `${name} error: failed`).toBe('failed')
       expect(reply.generation.error.message, `${name} error: message retained`).toBe(name === 'string' ? 'sentinel-string-error' : 'sentinel-structured-error')
+      expect(Object.hasOwn(reply.generation.error, 'retryable'), `${name} error: retryable not copied into the record`).toBe(false)
       expect(reply.turnId, `${name} error: settled`).toBeUndefined()
     }
     const limited = await send('limit', [{ text: 'limited' }, { done: true, finishReason: 'output_limit' }])

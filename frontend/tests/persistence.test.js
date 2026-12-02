@@ -700,3 +700,113 @@ test('startup collects orphan images and document references govern collection',
     restoreDatabase()
   }
 })
+// PER-13
+test('an image shared with an unopened conversation or a merge-import twin stays readable after the loaded copy is deleted, and is collected after its final reference', async () => {
+  const restoreDatabase = freshDatabase()
+  vi.resetModules()
+  let store = await import('../src/state/store.js')
+  let db = (await import('../src/state/db.js')).db
+  try {
+    await store.initStore()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const keeperId = store.createConversation().id
+    const victimId = store.createConversation().id
+    await nextTick()
+    const keeper = store.conversations.value.find((c) => c.id === keeperId)
+    const victim = store.conversations.value.find((c) => c.id === victimId)
+    keeper.createdAt = 10
+    victim.createdAt = 20
+    await store.createImage({ id: 'shared-image', data: 'shared image', media_type: 'image/png' })
+    keeper.messages.push({ id: 'keeper-message', role: 'user', content: 'keeper', imageIds: ['shared-image'], createdAt: 11 })
+    victim.messages.push({ id: 'victim-message', role: 'user', content: 'victim', imageIds: ['shared-image'], createdAt: 21 })
+    await nextTick()
+    await store.persistNow()
+    db.close()
+    vi.resetModules()
+    store = await import('../src/state/store.js')
+    db = (await import('../src/state/db.js')).db
+    await store.initStore()
+    const keeperUnopened = store.conversations.value.find((c) => c.id === keeperId)
+    const victimLoaded = store.conversations.value.find((c) => c.id === victimId)
+    expect(keeperUnopened.messages, 'setup: keeper conversation is unopened').toBeUndefined()
+    expect(victimLoaded.messages, 'setup: victim conversation is loaded').toBeDefined()
+
+    await store.deleteConversation(victimId)
+    await nextTick()
+    await store.persistNow()
+    expect((await db.images.get('shared-image'))?.data, 'loaded delete: image shared by unopened conversation retained').toBe('shared image')
+
+    await store.importData({
+      conversations: [{
+        id: 'imported-copy', title: 'imported', createdAt: 30,
+        messages: [{ id: 'imported-message', role: 'user', content: 'imported', imageIds: ['shared-image'], createdAt: 31 }],
+      }],
+      images: [{ id: 'shared-image', data: 'shared image', media_type: 'image/png' }],
+    })
+    await nextTick()
+    await store.persistNow()
+    await store.deleteConversation(keeperId)
+    await nextTick()
+    await store.persistNow()
+    expect((await db.images.get('shared-image'))?.data, 'merge-import twin: deleting the last original keeps the copy readable').toBe('shared image')
+
+    await store.deleteConversation('imported-copy')
+    await nextTick()
+    await store.persistNow()
+    expect(await db.images.get('shared-image'), 'final reference: image collected').toBeUndefined()
+  } finally {
+    db.close()
+    vi.useRealTimers()
+    restoreDatabase()
+  }
+})
+// PER-14
+test('removeMessage keeps an image shared with an unopened conversation and collects it only after the final reference', async () => {
+  const restoreDatabase = freshDatabase()
+  vi.resetModules()
+  let store = await import('../src/state/store.js')
+  let db = (await import('../src/state/db.js')).db
+  const edit = await import('../src/chat/edit.js')
+  try {
+    await store.initStore()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const keeperId = store.createConversation().id
+    const victimId = store.createConversation().id
+    await nextTick()
+    const keeper = store.conversations.value.find((c) => c.id === keeperId)
+    const victim = store.conversations.value.find((c) => c.id === victimId)
+    keeper.createdAt = 10
+    victim.createdAt = 20
+    await store.createImage({ id: 'per14-shared', data: 'shared', media_type: 'image/png' })
+    await store.createImage({ id: 'per14-only', data: 'only', media_type: 'image/png' })
+    keeper.messages.push({ id: 'keeper-14', role: 'user', content: 'keeper', imageIds: ['per14-shared'], createdAt: 11 })
+    victim.messages.push({ id: 'victim-14', role: 'user', content: 'victim', imageIds: ['per14-shared', 'per14-only'], createdAt: 21 })
+    await nextTick()
+    await store.persistNow()
+    db.close()
+    vi.resetModules()
+    store = await import('../src/state/store.js')
+    db = (await import('../src/state/db.js')).db
+    const edit2 = await import('../src/chat/edit.js')
+    await store.initStore()
+    const keeperUnopened = store.conversations.value.find((c) => c.id === keeperId)
+    const victimLoaded = store.conversations.value.find((c) => c.id === victimId)
+    expect(keeperUnopened.messages, 'setup: keeper conversation is unopened').toBeUndefined()
+    expect(victimLoaded.messages, 'setup: victim conversation is loaded').toBeDefined()
+
+    await edit2.removeMessage(victimLoaded, 'victim-14', { cancelTurn: async () => {}, releaseImages: store.releaseImages })
+    await nextTick()
+    await store.persistNow()
+    expect((await db.images.get('per14-shared'))?.data, 'message delete: image shared by unopened conversation retained').toBe('shared')
+    expect(await db.images.get('per14-only'), 'message delete: exclusive image collected').toBeUndefined()
+
+    await store.deleteConversation(keeperId)
+    await nextTick()
+    await store.persistNow()
+    expect(await db.images.get('per14-shared'), 'final reference: shared image collected').toBeUndefined()
+  } finally {
+    db.close()
+    vi.useRealTimers()
+    restoreDatabase()
+  }
+})

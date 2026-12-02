@@ -1,9 +1,10 @@
 """Shared test app: a known environment, a TestClient, and a login() helper.
 
 Every HTTP test imports `client` and `login` from here. `set_test_env()` runs at import time, before
-`main` is imported, so it sets every key named in `backend/.env.example` to a known value or an empty
-string. `load_dotenv()` (called by `main` and the modules it imports) leaves an already-set variable
-alone, including one set to an empty string, so the real `backend/.env` never reaches this process.
+`main` is imported, so it sets every key named in `backend/.env.example` (and in backend/.env, if present)
+to a known value or an empty string. `load_dotenv()` (called by `main` and the modules it imports) leaves
+an already-set variable alone, including one set to an empty string, so the real `backend/.env` never
+reaches this process. Child processes get the same environment through `child_env()`.
 """
 
 import json
@@ -15,6 +16,8 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+from dotenv import dotenv_values
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 _ENV_EXAMPLE = BACKEND_DIR / ".env.example"
@@ -43,6 +46,20 @@ TEST_VALUES = {
 }
 
 
+# Read by the provider SDKs and provider modules; AWS_BEARER_TOKEN_BEDROCK guards a provider not yet
+# registered. An inherited variable under a listed prefix is dropped, so a developer's shell cannot
+# supply a credential or a non-local endpoint to the tests.
+PROVIDER_ENV_PREFIXES = (
+    "ANTHROPIC_",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AZURE_OPENAI_",
+    "OPENAI_",
+    "DEEPSEEK_",
+    "HYPER_",
+    "EXA_",
+    "BRAVE_",
+)
+
 # Read by the provider SDKs, not by conversa. The test keys are fake, so a request that passes validation
 # must fail at a closed local port instead of reaching the provider.
 SDK_BASE_URLS = {
@@ -50,6 +67,8 @@ SDK_BASE_URLS = {
     "OPENAI_BASE_URL": "http://127.0.0.1:9",
 }
 
+# The HTTP clients read these proxies. Pointing them at a closed local port makes every non-loopback
+# request fail locally; NO_PROXY keeps the loopback fakes reachable.
 NETWORK_FALLBACK = {
     "HTTP_PROXY": "http://127.0.0.1:9",
     "HTTPS_PROXY": "http://127.0.0.1:9",
@@ -72,19 +91,33 @@ def _env_example_keys() -> set[str]:
     return keys
 
 
+def _dotenv_keys() -> set[str]:
+    """Every key in backend/.env, which load_dotenv() would fill into any variable left unset."""
+    return set(dotenv_values(BACKEND_DIR / ".env"))
+
+
 def test_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
-    """Every .env.example key set to its known test value, or an empty string, with overrides applied."""
+    """Every .env.example and backend/.env key set to its known test value, or an empty string, with overrides applied."""
     values = {**TEST_VALUES, **(overrides or {})}
-    return {key: values.get(key, "") for key in _env_example_keys()}
+    return {key: values.get(key, "") for key in _env_example_keys() | _dotenv_keys()}
+
+
+def _overlay(overrides: dict[str, str] | None) -> dict[str, str]:
+    """The values every backend process under test runs with. Explicit overrides win."""
+    return {**test_env(overrides), **NETWORK_FALLBACK, **SDK_BASE_URLS, **(overrides or {})}
+
+
+def child_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    """This process's environment, minus inherited provider settings, with the test values applied."""
+    inherited = {key: value for key, value in os.environ.items() if not key.startswith(PROVIDER_ENV_PREFIXES)}
+    return {**inherited, **_overlay(overrides)}
 
 
 def set_test_env(overrides: dict[str, str] | None = None) -> None:
-    """Set every .env.example key in this process's environment. Call before importing `main`."""
-    for key, value in test_env(overrides).items():
-        os.environ[key] = value
-    os.environ.update(NETWORK_FALLBACK)
-    os.environ.update(SDK_BASE_URLS)
-    os.environ.update(overrides or {})
+    """Set the test values in this process's environment. Call before importing `main`."""
+    for key in [key for key in os.environ if key.startswith(PROVIDER_ENV_PREFIXES)]:
+        del os.environ[key]
+    os.environ.update(_overlay(overrides))
 
 
 set_test_env()
@@ -161,10 +194,7 @@ def fake_services(sequence: str = ""):
 def live_server(overrides: dict[str, str]):
     import httpx2 as httpx
 
-    env = os.environ.copy()
-    env.update(SDK_BASE_URLS)
-    env.update(test_env(overrides))
-    env.update(overrides)
+    env = child_env(overrides)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -197,13 +227,10 @@ def live_server(overrides: dict[str, str]):
 
 def run_script(script: str, overrides: dict[str, str] | None = None) -> str:
     """Run a Python snippet against the real app in a fresh process with its own environment."""
-    env = os.environ.copy()
-    env.update(test_env(overrides))
-    env.update(overrides or {})
     result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=BACKEND_DIR,
-        env=env,
+        env=child_env(overrides),
         capture_output=True,
         text=True,
         check=False,

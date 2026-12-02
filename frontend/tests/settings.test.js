@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { clampEffort, effectiveSettings } from '../src/state/settings.js'
+import { SETTING_KEYS, TOOL_FIELDS, clampEffort, effectiveSettings, enabledTools } from '../src/state/settings.js'
 import {
   cacheModels,
   globalSettings,
@@ -11,7 +11,7 @@ import {
   setGlobalSettings,
 } from '../src/state/store.js'
 
-// SET-4: a conversation setting overrides the global default, including when set to off; an unset one falls back.
+// SET-4
 test('conversation settings override defaults and unset settings inherit them', () => {
   setGlobalSettings({
     model: 'sentinel-global-model',
@@ -37,7 +37,7 @@ test('conversation settings override defaults and unset settings inherit them', 
   expect(effective.effort, 'empty effort overrides global effort').toBe('')
 })
 
-// SET-7: with no capability record for a model, the app assumes it supports caching, vision, and tools.
+// SET-7
 test('missing model capabilities default to supported', () => {
   cacheModels([
     { id: 'sentinel-known-model', supports_cache: false, vision: false, tools: false },
@@ -51,7 +51,7 @@ test('missing model capabilities default to supported', () => {
   expect(modelSupportsTools('sentinel-known-model'), 'explicit tools capability remains authoritative').toBe(false)
 })
 
-// SET-8: resetting global settings restores the server defaults.
+// SET-8
 test('resetting global settings restores the server defaults', () => {
   const defaults = { model: 'sentinel-server-default', temperature: 0.25, use_memory: false }
   setGlobalSettings(defaults)
@@ -83,4 +83,22 @@ test('effort clamps to a supported level', async () => {
   for (const [name, levels, requested, expected] of cases) {
     expect(clamp(levels, requested), name).toBe(expected)
   }
+})
+// SET-9
+test('TOOL_FIELDS drives the tool switches and the enabled allowlist', () => {
+  const switchKeys = SETTING_KEYS.filter((k) => k.startsWith('tool_') && k !== 'tool_max_rounds' && k !== 'tool_max_calls')
+  expect(TOOL_FIELDS.map((field) => field.key), 'each tool switch setting is cataloged in TOOL_FIELDS').toEqual(switchKeys)
+  for (const field of TOOL_FIELDS) {
+    expect(typeof field.tool, `tool name present for ${field.key}`).toBe('string')
+    expect(field.labelKey, `display label key present for ${field.key}`).toMatch(/^settings\./)
+  }
+
+  const on = { tools_enabled: true }
+  for (const field of TOOL_FIELDS) on[field.key] = true
+  expect(enabledTools(on), 'allowlist follows TOOL_FIELDS order').toEqual(TOOL_FIELDS.map((field) => field.tool))
+
+  on[TOOL_FIELDS[0].key] = false
+  expect(enabledTools(on), 'a disabled switch drops that tool only').toEqual(TOOL_FIELDS.slice(1).map((field) => field.tool))
+  expect(enabledTools({ tools_enabled: false }), 'master switch off yields no tools').toEqual([])
+  expect(enabledTools(), 'missing settings: no tools').toEqual([])
 })
