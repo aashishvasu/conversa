@@ -34,7 +34,7 @@ const ERROR_CASES = [
   ['no usable entries', '[123, "card", null]'],
 ]
 
-// UTIL-4: generated cards are read out of the model's reply and each inserted card gets its own id.
+// UTIL-4
 test('generated cards are read out of the model reply and inserted with their own ids', () => {
   const seenIds = new Set()
   for (const c of CARD_CASES) {
@@ -69,7 +69,7 @@ function stream(frames) {
   })
 }
 
-// UTIL-3: successful memory refresh summarizes summarize_n turns above the send window and records coverage; failure leaves existing memory unchanged.
+// UTIL-3
 test('memory refresh summarizes the configured window and preserves memory on failure', async () => {
   const realFetch = globalThis.fetch
   const realStorage = globalThis.localStorage
