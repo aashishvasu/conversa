@@ -1,13 +1,13 @@
 import { computed, ref } from 'vue'
 import { prepareResearch } from '../api/client.js'
 import { attachTurn, cancelTurn, startTurn, turnState } from '../chat/coordinator.js'
-import { beginPreparation, endPreparation, getPreparationSignal, isPreparationCurrent, isPreparing, startRun } from './coordinator.js'
+import { beginPreparation, cancelPreparation, endPreparation, getPreparationSignal, isPreparationCurrent, isPreparing, startRun } from './coordinator.js'
 import { useStreamGuard } from '../composables/useStreamGuard.js'
 import { tr } from '../i18n/index.js'
 import { buildResearchInput } from '../prompt/research-input.js'
 import { chatRequest } from '../prompt/request.js'
 import { effectiveSettings, RESEARCH_KEYS } from '../state/settings.js'
-import { attachedDocs, createRun, currentConversation, images, persistNow, workspaceOf } from '../state/store.js'
+import { attachedDocs, createRun, currentConversation, images, persistNow, removeRun, workspaceOf } from '../state/store.js'
 
 // Orchestrates chat completion and research routing for the viewed conversation.
 // Chat turns run in the module-level chat coordinator, so `streaming` reflects whichever conversation is current.
@@ -35,6 +35,36 @@ export function useStreamOrchestration() {
     return startTurn(c, assistant, payload, settings)
   }
 
+  async function convertToChat(c, user) {
+    user.mode = 'chat'
+    await persistNow()
+    runCompletion(c)
+  }
+
+  function switchMode(mode) {
+    const c = currentConversation.value
+    if (!c) return
+    c.mode = mode
+    if (mode !== 'chat') return
+    if (!cancelPreparation(c.id)) return
+    const pendingUser = c.messages.slice().reverse().find((m) => m.role === 'user' && m.mode === 'research' && !m.runId)
+    if (pendingUser) void convertToChat(c, pendingUser)
+  }
+
+  // Resolved by the run's ids, never by position, so a stale event cannot convert another turn.
+  function answerTurn(run) {
+    if (!run) return
+    const c = currentConversation.value
+    if (!c || run.convoId !== c.id) return
+    const user = c.messages.find((m) => m.id === run.promptMessageId)
+    const placeholder = c.messages.find((m) => m.id === run.resultMessageId)
+    if (!user || !placeholder) return
+    removeRun(run.id)
+    c.messages.splice(c.messages.indexOf(placeholder), 1)
+    delete user.runId
+    void convertToChat(c, user)
+  }
+
   // Preparation sees the exact normal-chat context.
   // Regeneration passes the existing user message back through this same decision instead of inventing a second turn.
   async function routeResearch(c, user) {
@@ -46,28 +76,12 @@ export function useStreamOrchestration() {
       await persistNow()
       const prepared = await prepareResearch({ ...input, model: chatSettings.model }, signal)
       if (!isPreparationCurrent(c.id, generation)) return
-      if (c.mode !== 'research') {
-        user.mode = 'chat'
-        await persistNow()
-        runCompletion(c)
+      if (c.mode !== 'research' || prepared.action === 'answer') {
+        await convertToChat(c, user)
         return
       }
-      if (prepared.action === 'answer') {
-        user.mode = 'chat'
-        await persistNow()
-        runCompletion(c)
-        return
-      }
-      const rawBrief = prepared.brief || { objective: prepared.goal, deliverable: prepared.goal }
-      const scope = Array.isArray(rawBrief.scope) && rawBrief.scope.length ? rawBrief.scope : ['The requested subject']
-      const constraints = Array.isArray(rawBrief.constraints) && rawBrief.constraints.length ? rawBrief.constraints : ['Use current public sources']
-      const brief = {
-        objective: (rawBrief.objective || 'Research').trim(),
-        deliverable: (rawBrief.deliverable || 'A sourced research brief').trim(),
-        scope,
-        constraints,
-        questions: Array.isArray(rawBrief.questions) ? rawBrief.questions : [],
-      }
+      // The backend validates the brief; the start request still re-sanitizes older stored ones.
+      const brief = prepared.brief
       const placeholder = { id: crypto.randomUUID(), role: 'assistant', content: '', mode: 'research', createdAt: Date.now() }
       const researchSettings = effectiveSettings(c, RESEARCH_KEYS)
       const run = createRun(c, user.id, placeholder.id, { ...input, model: chatSettings.model }, { brief }, researchSettings)
@@ -105,5 +119,5 @@ export function useStreamOrchestration() {
     if (pendingMessage.value) cancelTurn(currentConversation.value, pendingMessage.value)
   }
 
-  return { streaming, preparing, liveOpen, runCompletion, routeResearch, sendResearch, stop }
+  return { streaming, preparing, liveOpen, runCompletion, routeResearch, sendResearch, stop, switchMode, answerTurn }
 }

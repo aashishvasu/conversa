@@ -188,3 +188,22 @@ def test_unavailable_search_switches_to_hosted_without_affecting_other_tools():
             assert [tool.get("function", {}).get("name") for tool in tools] == ["calculator"], (
                 f"case compatible hosted tools absent: {tools}"
             )
+
+
+# CHAT-6
+def test_last_unavailable_tool_leaves_no_tools_on_the_next_request():
+    with fake_services("tool_search,success") as env:
+        env.update({"SEARXNG_URL": "", "MODELS": "compatible/fake@tools"})
+        with live_server(env) as base, httpx.Client(trust_env=False, timeout=20) as client:
+            url = env["OPENAI_COMPATIBLE_BASE_URL"].removesuffix("/v1")
+            frames, requests = chat(
+                client,
+                base,
+                credentials(client, base),
+                url,
+                "fallback-last-tool",
+                ["search_web"],
+                model="compatible/fake",
+            )
+            assert len(requests) == 2, f"case last-tool: {frames}, {requests}"
+            assert "tools" not in requests[1], f"case last-tool next request: {requests[1]}"

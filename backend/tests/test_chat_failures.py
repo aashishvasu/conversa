@@ -38,17 +38,40 @@ def test_failed_turns_keep_partial_text_and_end_with_terminal_frames(monkeypatch
                 events = frames(response)
                 assert events, f"case {case}: {events}"
                 terminal = events[-1]
-                # Anthropic's SDK synthesizes a final message from a truncated stream, so EOF ends done, not provider_error.
-                anthropic_eof = dialect == "anthropic" and scenario == "no_terminal"
-                if not anthropic_eof and (
-                    scenario in ("mid_stream_error", "no_terminal", "content_filter")
-                    or (scenario == "refusal" and dialect == "responses")
-                ):
+                # A refusal is non-retryable across dialects; anthropic exposes it as stop_reason refusal, the other
+                # two through their content_filter signal or a delta.refusal notice. content_filter is anthropic-skipped.
+                refusal = (scenario == "refusal" and dialect == "anthropic") or (
+                    scenario in ("refusal", "content_filter") and dialect in ("responses", "completions")
+                )
+                # A stream that ends with no terminal event is interrupted for every dialect.
+                interrupted = scenario == "no_terminal"
+                if refusal:
+                    assert terminal.get("error"), f"case {case} refusal: {events}"
+                    assert terminal.get("code") == "refusal", f"case {case} refusal code: {events}"
+                    assert terminal.get("retryable") is False, f"case {case} refusal retryable: {events}"
+                    if scenario == "refusal":
+                        assert any("usage" in e for e in events[:-1]), f"case {case} refusal usage: {events}"
+                        if dialect == "anthropic":
+                            # The banner is the app's fixed message; the streamed wording stays in the content frames.
+                            assert terminal["error"] == "the model declined to answer", (
+                                f"case {case} refusal banner: {events}"
+                            )
+                            assert any("scripted refusal" in item.get("text", "") for item in events[:-1]), (
+                                f"case {case} refusal wording in content: {events}"
+                            )
+                        else:
+                            assert "scripted refusal" in terminal["error"], f"case {case} refusal wording: {events}"
+                elif interrupted:
+                    assert terminal.get("error"), f"case {case} interrupted: {events}"
+                    assert terminal.get("code") == "stream_interrupted", f"case {case} interrupted code: {events}"
+                    assert terminal.get("retryable") is True, f"case {case} interrupted retryable: {events}"
+                elif scenario == "mid_stream_error":
                     assert terminal.get("error"), f"case {case}: {events}"
-                    if scenario == "mid_stream_error" and dialect != "responses":
-                        assert "scripted error" in terminal["error"], f"case {case} provider explanation: {events}"
-                    if scenario == "no_terminal":
-                        assert terminal.get("code") == "provider_error", f"case {case}: {events}"
+                    assert "scripted error" not in terminal["error"], f"case {case} provider text leaked: {events}"
+                    # Anthropic's overloaded SSE error classifies as reachable-provider, retryable.
+                    if dialect == "anthropic":
+                        assert terminal.get("code") == "provider_unavailable", f"case {case}: {events}"
+                        assert terminal.get("retryable") is True, f"case {case}: {events}"
                 else:
                     assert terminal.get("done") is True, f"case {case}: {events}"
                     if scenario == "output_limit":
@@ -66,6 +89,7 @@ def test_failed_turns_keep_partial_text_and_end_with_terminal_frames(monkeypatch
         for scenario, code, retryable in [
             ("billing", "provider_balance", False),
             ("unavailable", "provider_unavailable", True),
+            ("invalid_model", "provider_rejected", False),
         ]:
             response = client.post(
                 base + "/api/chat",
@@ -80,9 +104,9 @@ def test_failed_turns_keep_partial_text_and_end_with_terminal_frames(monkeypatch
             assert terminal.get("code") == code and terminal.get("retryable") is retryable, (
                 f"case {scenario}: {terminal}"
             )
-            assert (
-                f"{scenario} sentinel" in terminal.get("error", "") and "request-id-sentinel" not in terminal["error"]
-            ), f"case {scenario} explanation: {terminal}"
+            assert "sentinel" not in terminal.get("error", "") and "request-id-sentinel" not in terminal["error"], (
+                f"case {scenario} provider text leaked: {terminal}"
+            )
             client.delete(base + "/api/chat/" + scenario, headers=headers)
 
     from app import client as local_client

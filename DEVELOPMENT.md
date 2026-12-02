@@ -138,7 +138,7 @@ Pinned turns precede the send window, are deduplicated, and bypass `num_messages
 
 ### State and persistence
 
-`frontend/src/state/persistence.js` owns the shared reactive state, the Dexie tables, and the debounced writes. Writes also flush best-effort on `pagehide` and when the document turns `hidden`. The browser does not guarantee that asynchronous IndexedDB writes commit during teardown. `state/store.js` is the public facade. It owns global settings, the model cache, and `initStore()`. Export covers user-owned records only. The server owns the model cache, and the app refetches it after login. Snapshots never carry authentication tokens.
+`frontend/src/state/persistence.js` owns the shared reactive state, the Dexie tables, and the debounced writes. Writes also flush best-effort on `pagehide` and when the document turns `hidden`. The browser does not guarantee that asynchronous IndexedDB writes commit during teardown. `state/store.js` is the public facade. It re-exports the settings operations, owns the model cache, and runs `initStore()`. Export covers user-owned records only. The server owns the model cache, and the app refetches it after login. Snapshots never carry authentication tokens.
 
 See [Data Model](docs/Data%20Model.md) for the tables, indexes, record shapes, loading rules, and export versions.
 
@@ -155,13 +155,13 @@ See [Data Model](docs/Data%20Model.md) for the tables, indexes, record shapes, l
 | `App.vue` | Application assembly, authentication state, and pane routing. |
 | `api/client.js` | HTTP, SSE, authentication, chat, research, and transfer calls. |
 | `state/persistence.js`, `state/store.js` | Shared IndexedDB state and public state API. |
-| `state/db.js` | Declares the Dexie database and the table schema. |
+| `state/db.js` | Declares Dexie database and the table schema. |
 | `state/migrate-keyval.js` | Converts records from the old key-value layout. |
 | `state/reload.js` | Flushes writes and reloads on a Dexie version change. |
 | `state/conversations.js`, `workspaces.js` | Conversation, template, and workspace records. |
 | `state/docs.js`, `snapshot.js` | Documents, images, garbage collection, import, export, and restore. |
 | `state/runs.js`, `usage.js` | Browser research records, finalization, and usage accounting. |
-| `state/settings.js` | Global defaults, per-conversation overrides, and enabled-tool allowlists. |
+| `state/settings.js` | Global settings row and its operations, effective overrides, and tool catalog. |
 | `prompt/` | Request assembly, cards, artifacts, and research preparation input. |
 | `chat/` | Chat turn frame handling, reconnection, and lifecycle coordination. |
 | `research/orchestration.js`, `lifecycle.js`, `coordinator.js` | Chat request assembly, preparation routing, research lifecycle, replay position, and acknowledgement. |

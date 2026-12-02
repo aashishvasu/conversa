@@ -1,5 +1,6 @@
 // Request assembly: send window, lexical recall, and buildPayload. Pure assembly plus the settings and prefs values the structured runtime block needs; runs in node.
-import { effectiveCards, matchCards } from './cards.js'
+import { effectiveCards, matchCards, matchedCardIds } from './cards.js'
+import { recentWindowStart } from './recentWindow.js'
 import { ARTIFACT_INSTRUCTION, evidenceBlock } from './artifacts.js'
 import { enabledTools } from '../state/settings.js'
 import { locale } from '../utils/prefs.js'
@@ -12,8 +13,14 @@ import { locale } from '../utils/prefs.js'
 export function sendWindow(convo, settings) {
   const turns = convo.messages.filter((m) => m.role !== 'system')
   if (!settings.use_memory) return turns.slice(-settings.num_messages_to_send)
-  const cut = Math.min(convo.memoryCount || 0, Math.max(0, turns.length - settings.num_messages_to_send))
+  const cut = Math.min(convo.memoryCount || 0, recentWindowStart(turns.length, settings.num_messages_to_send))
   return turns.slice(cut)
+}
+
+// Matched against the window buildPayload sends.
+// A workspace has no turns, so its window is empty and only force-included cards are active.
+export function previewCardIds(convo, workspace, settings) {
+  return matchedCardIds(effectiveCards(convo, workspace), sendWindow(convo, settings), convo.scanAssistant)
 }
 
 

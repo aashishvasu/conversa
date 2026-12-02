@@ -2,6 +2,11 @@ import { state } from './persistence.js'
 import { createDoc } from './docs.js'
 import { foldRunUsage } from './usage.js'
 
+// A brief that asks anything waits on the original turn; an accepted brief starts a run.
+export function briefStatus(brief) {
+  return brief?.questions?.length ? 'waiting_for_clarification' : 'starting'
+}
+
 export function createRun(convo, promptMessageId, resultMessageId, input, prepared, settings) {
   const id = crypto.randomUUID()
   const r = {
@@ -20,7 +25,7 @@ export function createRun(convo, promptMessageId, resultMessageId, input, prepar
     settings: structuredClone(settings),
     // The backend accepts this browser-generated id idempotently, so it survives a lost start response.
     serverId: id,
-    status: prepared.brief?.questions?.length ? 'waiting_for_clarification' : 'starting',
+    status: briefStatus(prepared.brief),
     phase: '',
     isPreparing: false,
     preparationFailed: false,

@@ -1,5 +1,6 @@
 import { utilityCall } from './utility.js'
 import { evidenceBlock } from '../prompt/artifacts.js'
+import { recentWindowStart } from '../prompt/recentWindow.js'
 
 // Summarize a window of turns via the utility model.
 // Stateless: the window is re-read in full on every refresh, so message edits/deletes can never desync it.
@@ -29,7 +30,7 @@ export async function refreshMemory(convo, settings) {
   const seq = (inflight.get(convo.id) || 0) + 1
   inflight.set(convo.id, seq)
   const turns = convo.messages.filter((m) => m.role !== 'system')
-  const end = Math.max(0, turns.length - settings.num_messages_to_send)
+  const end = recentWindowStart(turns.length, settings.num_messages_to_send)
   const start = Math.max(0, end - settings.summarize_n)
   const window = turns.slice(start, end)
   const summary = window.length ? await summarize(window, settings.utility_model, convo) : ''

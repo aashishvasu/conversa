@@ -10,10 +10,9 @@ import { notify } from '../utils/notify.js'
 import { tr } from '../i18n/index.js'
 import { sendWindow } from '../prompt/payload.js'
 import { clampEffort, effectiveSettings } from '../state/settings.js'
-import { activeRunOf, createDoc, currentConversation, imagesOf, modelEffortLevels, modelSupportsVision, persistNow, releaseImages, removeRun, sidebarOpen } from '../state/store.js'
+import { activeRunOf, createDoc, currentConversation, imagesOf, modelEffortLevels, modelSupportsVision, persistNow, releaseImages, removeRun, runById, sidebarOpen } from '../state/store.js'
 import { cancelTurn, turnState } from '../chat/coordinator.js'
 import { applyEdit, regenerate as regenerateTurn, removeMessage as deleteMessage } from '../chat/edit.js'
-import { cancelPreparation } from '../research/coordinator.js'
 import { useStreamOrchestration } from '../research/orchestration.js'
 import { confirmDelete } from '../utils/confirm.js'
 import { CHECK_SVG, COPY_SVG } from '../utils/md.js'
@@ -40,7 +39,7 @@ let editBackup = null // original {content, role} so Cancel can revert; null = n
 const activeId = ref(null) // tapped bubble: shows its action toolbar (mobile has no hover)
 const titling = ref(false)
 
-const { streaming, preparing, liveOpen, runCompletion, routeResearch, sendResearch, stop } = useStreamOrchestration()
+const { streaming, preparing, liveOpen, runCompletion, routeResearch, sendResearch, stop, switchMode, answerTurn } = useStreamOrchestration()
 const { pendingImages, imageInput, onImageInput, onPaste, onDrop, removePending } = useImageAttachments()
 const { atBottom, scroller, scrollDown, onScroll } = useAutoScroll(convo)
 const { composerEl } = useAutoGrowTextarea(input)
@@ -87,19 +86,7 @@ function toggleResearch() {
     notify({ key: 'image:attach', severity: 'warning', text: tr('chat.sendImagesFirst') })
     return
   }
-  const next = researchMode.value ? 'chat' : 'research'
-  convo.value.mode = next
-  if (next === 'chat') {
-    const cancelled = cancelPreparation(convo.value?.id)
-    if (cancelled) {
-      const pendingUser = convo.value.messages.slice().reverse().find((m) => m.role === 'user' && m.mode === 'research' && !m.runId)
-      if (pendingUser) {
-        pendingUser.mode = 'chat'
-        void persistNow()
-        runCompletion(convo.value)
-      }
-    }
-  }
+  switchMode(researchMode.value ? 'chat' : 'research')
 }
 
 function addMessage() {
@@ -200,20 +187,6 @@ function regenerate(m) {
 }
 
 
-function onResearchAnswer(msg) {
-  const c = convo.value
-  if (!c) return
-  if (msg.runId) removeRun(msg.runId)
-  const idx = c.messages.findIndex((m) => m.id === msg.id)
-  if (idx >= 0) c.messages.splice(idx, 1)
-  const user = c.messages.slice(0, idx).reverse().find((m) => m.role === 'user')
-  if (user) {
-    user.mode = 'chat'
-    delete user.runId
-  }
-  runCompletion(c)
-}
-
 async function regenTitle() {
   if (titling.value || !convo.value) return
   titling.value = true
@@ -260,7 +233,7 @@ async function regenTitle() {
         </div>
         <!-- The component boundary scopes re-renders: streaming one message re-renders only its own bubble, so it doesn't re-parse markdown for every other visible message. -->
         <template v-for="m in visibleMessages" :key="m.id">
-          <ResearchBlock v-if="m.role === 'assistant' && m.runId" :message="m" :convo="convo" @answer="onResearchAnswer(m)" />
+          <ResearchBlock v-if="m.role === 'assistant' && m.runId" :message="m" :convo="convo" @answer="answerTurn(runById(m.runId))" />
           <MessageBubble
             v-else
             :message="m"

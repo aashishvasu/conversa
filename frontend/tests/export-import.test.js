@@ -315,3 +315,73 @@ test('exports restore and merge browser-owned data without losing links', async 
     restoreDatabase()
   }
 })
+
+// EXP-3
+test('export message order agrees with a lazy-loaded conversation, including skipped ids and strays', async () => {
+  const restoreDatabase = freshDatabase()
+  vi.resetModules()
+  let store = await import('../src/state/store.js')
+  let db = (await import('../src/state/db.js')).db
+  try {
+    await store.initStore()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const id = store.createConversation().id
+    await nextTick()
+    const convo = store.conversations.value.find((c) => c.id === id)
+    convo.createdAt = 10
+    convo.title = 'ordering conversation'
+    convo.messages.push({ id: 'first', role: 'user', content: 'first', createdAt: 1 })
+    convo.messages.push({ id: 'second', role: 'assistant', content: 'second', createdAt: 2 })
+    convo.messages.push({ id: 'third', role: 'user', content: 'third', createdAt: 3 })
+    convo.messages.push({ id: 'stray-null', role: 'user', content: 'no date', createdAt: undefined })
+    convo.messages.push({ id: 'stray-a', role: 'user', content: 'stray a', createdAt: 7 })
+    convo.messages.push({ id: 'stray-b', role: 'user', content: 'stray b', createdAt: 5 })
+    convo.messages.push({ id: 'stray-b2', role: 'user', content: 'stray b2', createdAt: 5 })
+    await nextTick()
+    await store.persistNow()
+    db.close()
+    vi.resetModules()
+    store = await import('../src/state/store.js')
+    db = (await import('../src/state/db.js')).db
+    await store.initStore()
+    // The stored record cites only first+third; second and the strays are unlisted. Rewrite before the reload so the fresh boot reads it.
+    const stored = await db.conversations.get(id)
+    stored.messageIds = ['first', 'missing-id', 'third']
+    await db.conversations.put(stored)
+    db.close()
+    vi.resetModules()
+    store = await import('../src/state/store.js')
+    db = (await import('../src/state/db.js')).db
+    await store.initStore()
+    const loaded = store.conversations.value.find((c) => c.id === id)
+    await store.ensureLoaded(loaded)
+    const loadedOrder = loaded.messages.map((m) => m.id)
+    expect(loadedOrder.slice(0, 2), 'lazy load: messageIds drive order and a missing id is skipped').toEqual(['first', 'third'])
+    expect(loadedOrder.slice(2, 3), 'lazy load: a stray with no createdAt sorts first').toEqual(['stray-null'])
+    expect(loadedOrder.slice(3, 4), 'lazy load: dated strays follow').toEqual(['second'])
+    expect(loadedOrder.slice(4, 6), 'lazy load: equal createdAt keeps stored order').toEqual(['stray-b', 'stray-b2'])
+    const snapshot = await store.exportData()
+    const exportedOrder = snapshot.conversations.find((c) => c.id === id).messages.map((m) => m.id)
+    expect(exportedOrder, 'export: same ordering as a lazy-loaded conversation').toEqual(loadedOrder)
+  } finally {
+    db.close()
+    vi.useRealTimers()
+    restoreDatabase()
+  }
+})
+// EXP-4
+test('groupRunEvents keeps arrival order, strips database keys and gives a run without events an empty list', async () => {
+  const { groupRunEvents } = await import('../src/state/persistence.js')
+  const runs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+  const events = [
+    { key: 1, runId: 'a', seq: 1, kind: 'source' },
+    { key: 2, runId: 'a', seq: 2, kind: 'wave' },
+    { key: 3, runId: 'b', seq: 1, kind: 'done' },
+  ]
+  const grouped = groupRunEvents(runs, events)
+  expect(grouped[0].events.map((e) => e.kind), 'arrival order preserved').toEqual(['source', 'wave'])
+  expect(Object.hasOwn(grouped[0].events[0], 'key'), 'database key stripped').toBe(false)
+  expect(Object.hasOwn(grouped[0].events[0], 'runId'), 'runId stripped').toBe(false)
+  expect(grouped[1].events.map((e) => e.kind), 'second run events grouped by runId').toEqual(['done'])
+  expect(grouped[2].events, 'run without events gets an empty list').toEqual([])
+})

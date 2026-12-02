@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
-import { clampEffort, RESEARCH_MODEL_FIELDS } from '../state/settings.js'
+import { clampEffort, RESEARCH_MODEL_FIELDS, TOOL_FIELDS } from '../state/settings.js'
 import { downloadExport, globalSettings, importData, modelEffortLevels, modelSupportsCache, modelSupportsTools, models, persistGlobal, resetGlobalSettings, restoreSnapshot, snapshotInfo } from '../state/store.js'
 import { convertImport } from '../state/importers.js'
 import { enterToSend, fontScale, locale, showThinkingAndSearch } from '../utils/prefs.js'
@@ -195,11 +195,15 @@ function resetDefaults() {
 
       <TabsContent value="tools" class="space-y-3 outline-none">
         <UiSwitch v-model="g.tools_enabled" :label="$t('settings.toolsEnabled')" :help="$t('settings.toolsHelp')" :disabled="!toolsSupported" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_web_search" :label="$t('settings.toolWebSearch')" :help="$t('settings.toolWebSearchHelp')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_fetch_url" :label="$t('settings.toolFetchUrl')" :help="$t('settings.toolFetchUrlHelp')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_datetime" :label="$t('settings.toolDatetime')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_calculator" :label="$t('settings.toolCalculator')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
-        <UiSwitch v-model="g.tool_random" :label="$t('settings.toolRandom')" :disabled="!g.tools_enabled || !toolsSupported" @update:model-value="persistGlobal" />
+        <UiSwitch
+          v-for="field in TOOL_FIELDS"
+          :key="field.key"
+          v-model="g[field.key]"
+          :label="$t(field.labelKey)"
+          :help="field.helpKey ? $t(field.helpKey) : ''"
+          :disabled="!g.tools_enabled || !toolsSupported"
+          @update:model-value="persistGlobal"
+        />
         <div v-if="g.tools_enabled" class="border-t border-edge pt-3">
           <span class="mb-1 block text-muted">{{ $t('settings.toolLimits') }}</span>
           <div class="flex gap-2">
@@ -210,6 +214,7 @@ function resetDefaults() {
             <div class="flex-1">
               <label class="mb-1 block text-muted">{{ $t('settings.toolMaxCalls') }}</label>
               <UiNumberField :model-value="g.tool_max_calls" :label="$t('settings.toolMaxCalls')" :min="1" @update:model-value="setGlobal('tool_max_calls', $event)" />
+              <p class="mt-0.5 text-xs text-muted">{{ $t('settings.toolMaxCallsHelp') }}</p>
             </div>
           </div>
         </div>

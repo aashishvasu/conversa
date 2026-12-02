@@ -86,17 +86,32 @@ export function plainCopy(value) {
   }
   return raw
 }
+export function orderMessages(rows, messageIds) {
+  const byId = new Map(rows.map((m) => [m.id, m]))
+  const listed = new Set(messageIds || [])
+  const ordered = (messageIds || []).map((id) => byId.get(id)).filter(Boolean)
+  const strays = rows.filter((m) => !listed.has(m.id)).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+  return [...ordered, ...strays]
+}
+
+// runEvents are append-only rows whose auto-key is the arrival order; a server's seq can repeat across a restart, so it stays data and never drives the read order.
+export function groupRunEvents(runRows, eventRows) {
+  const byRun = new Map()
+  for (const row of eventRows) {
+    const { key, runId, ...event } = row
+    if (byRun.has(runId)) byRun.get(runId).push(event)
+    else byRun.set(runId, [event])
+  }
+  return runRows.map((r) => ({ ...r, events: byRun.get(r.id) || [] }))
+}
+
 // A conversation is a summary (row only) or loaded (row plus messages and their images, with watchers attached).
 // An absent `messages` field makes a missed load fail loudly; an empty array would let a walker see nothing.
 export async function ensureLoaded(convo) {
   if (!convo || convo.messages) return
   const rows = await db.messages.where('convoId').equals(convo.id).toArray()
   const images = (await db.images.bulkGet([...new Set(rows.flatMap((m) => m.imageIds || []))])).filter(Boolean)
-  const byId = new Map(rows.map((m) => [m.id, m]))
-  const listed = new Set(convo.messageIds || [])
-  const ordered = [...(convo.messageIds || [])].map((id) => byId.get(id)).filter(Boolean)
-  const strays = rows.filter((m) => !listed.has(m.id)).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-  convo.messages = [...ordered, ...strays]
+  convo.messages = orderMessages(rows, convo.messageIds)
   for (const image of images) if (!state.images.some((i) => i.id === image.id)) state.images.push(image)
   syncMessageWatchers(convo, false)
 }

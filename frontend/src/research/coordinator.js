@@ -65,6 +65,12 @@ export function isPreparing(convoId) {
   return preparations.has(convoId)
 }
 
+// `already_*` outcomes mean an earlier request owns the successor.
+async function discardOwnSuccessor(run, result) {
+  const selfCreated = result?.outcome === 'created' || result?.outcome === 'resumed_from_checkpoint'
+  if (result?.id && result.id !== run.serverId && selfCreated) await discardResearch(result.id).catch(() => {})
+}
+
 export async function startRun(run, answers = null) {
   if (!run) return false
   if (answers) {
@@ -76,8 +82,16 @@ export async function startRun(run, answers = null) {
   try {
     const body = buildResearchStartBody(run)
     const result = await startResearch(body)
-    if (run.status === 'cancelled') return false
+    if (run.status === 'cancelled') {
+      await discardOwnSuccessor(run, result)
+      return false
+    }
     if (['done', 'partial'].includes(result.status)) {
+      // Settlement accepts only the stored attempt id, so the successor is stored first.
+      if (result.id && result.id !== run.serverId) {
+        run.serverId = result.id
+        await persistNow()
+      }
       await finishAndAck(run, result)
       return true
     }
@@ -225,7 +239,10 @@ export async function tailRun(run) {
           try {
             const body = buildResearchStartBody(run)
             const result = await startResearch(body)
-            if (controller.signal.aborted || run.status === 'cancelled') break
+            if (controller.signal.aborted || run.status === 'cancelled') {
+              await discardOwnSuccessor(run, result)
+              break
+            }
             applyStart(run, result)
             await persistNow()
             failures = 0

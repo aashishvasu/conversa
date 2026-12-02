@@ -71,19 +71,23 @@ export function saveAsTemplate(convo) {
   state.conversations.unshift(t)
   return t
 }
-// Gather ids up front: a summary conversation holds no in-memory messages, and the rows survive until the freeing flush.
+// The rows stay in the table until the flush, so exclude this conversation's ids before the collection counts surviving references.
 export async function deleteConversation(id) {
   const gone = state.conversations.find((c) => c.id === id)
-  const memImageIds = gone?.messages ? gone.messages.flatMap((m) => m.imageIds || []) : []
+  const memRows = gone?.messages || []
+  const memImageIds = memRows.flatMap((m) => m.imageIds || [])
+  const memMessageIds = memRows.map((m) => m.id)
   state.conversations = state.conversations.filter((c) => c.id !== id)
   state.runs = state.runs.filter((r) => r.convoId !== id)
   if (currentId.value === id) currentId.value = state.conversations[0]?.id || null
   gcDocs(gone?.docIds)
-  const rowImageIds = gone?.messages
-    ? []
-    : (await db.messages.where('convoId').equals(id).toArray()).flatMap((m) => m.imageIds || [])
+  // A loaded conversation's in-memory ids may miss a message deleted but not yet flushed, so the table is the complete record.
+  const rowRows = await db.messages.where('convoId').equals(id).toArray()
+  const rowImageIds = rowRows.flatMap((m) => m.imageIds || [])
+  const rowMessageIds = rowRows.map((m) => m.id)
   const imageIds = [...new Set([...memImageIds, ...rowImageIds])]
-  if (imageIds.length) await gcImages(imageIds)
+  const excludedMessageIds = [...new Set([...memMessageIds, ...rowMessageIds])]
+  if (imageIds.length) await gcImages(imageIds, excludedMessageIds)
 }
 export function selectConversation(id) {
   currentId.value = id

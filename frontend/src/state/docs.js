@@ -22,28 +22,43 @@ export function imagesOf(message) {
   return (message?.imageIds || []).map((id) => state.images.find((image) => image.id === id)).filter(Boolean)
 }
 
-// Referenced when the id sits in the *imageIds index or a loaded message's unsaved edits; ids passed in skip the index by design.
-export async function gcImages(ids) {
+// A loaded conversation's rows are authoritative in memory, because unsaved attachment edits live there.
+// excludedMessageIds are rows this call is deleting but that the flush has not persisted yet.
+export async function gcImages(ids, excludedMessageIds = []) {
+  if (!ids) {
+    const referenced = new Set()
+    for (const id of await db.messages.orderBy('imageIds').uniqueKeys()) referenced.add(id)
+    // Memory is a partial cache (loaded conversations only); the no-arg sweep must span every image, so it reads candidates from the table.
+    const all = await db.images.toCollection().primaryKeys()
+    return collectRemoved(all, referenced)
+  }
+  const loadedConvos = new Set(state.conversations.filter((c) => Array.isArray(c.messages)).map((c) => c.id))
+  const excluded = new Set(excludedMessageIds)
+  // Only rows carrying a candidate id matter; the *imageIds multiEntry index finds them without a full-table read.
   const referenced = new Set()
+  for (const row of await db.messages.where('imageIds').anyOf(ids).toArray()) {
+    if (excluded.has(row.id) || loadedConvos.has(row.convoId)) continue
+    for (const id of row.imageIds || []) referenced.add(id)
+  }
+  // Counted after the async table read so an attachment edit landing during it is seen.
   for (const c of state.conversations) {
     for (const m of c.messages || []) {
       for (const id of m.imageIds || []) referenced.add(id)
     }
   }
-  if (!ids) {
-    for (const id of await db.messages.orderBy('imageIds').uniqueKeys()) referenced.add(id)
-    // Memory is a partial cache (loaded conversations only); the no-arg sweep must span every image, so it reads candidates from the table.
-    ids = await db.images.toCollection().primaryKeys()
-  }
-  const doomed = [...new Set(ids)].filter((id) => !referenced.has(id))
+  return collectRemoved([...new Set(ids)], referenced)
+}
+
+function collectRemoved(ids, referenced) {
+  const doomed = ids.filter((id) => !referenced.has(id))
   if (!doomed.length) return
   state.images = state.images.filter((image) => !doomed.includes(image.id))
   markImagesRemoved(doomed)
   scheduleFlush()
 }
 
-export function releaseImages(ids) {
-  return gcImages(ids)
+export function releaseImages(ids, excludedMessageIds = []) {
+  return gcImages(ids, excludedMessageIds)
 }
 
 export function gcDocs(ids) {

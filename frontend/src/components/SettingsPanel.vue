@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import { tr } from '../i18n/index.js'
-import { clampEffort, effectiveSettings, RESEARCH_MODEL_FIELDS } from '../state/settings.js'
+import { clampEffort, effectiveSettings, RESEARCH_MODEL_FIELDS, TOOL_FIELDS } from '../state/settings.js'
 import {
   createFromTemplate,
   deleteConversation,
@@ -208,29 +208,17 @@ async function remove() {
             <OverrideReset :overridden="overridden('tools_enabled')" @use-global="reset('tools_enabled')" />
           </template>
         </UiSwitch>
-        <UiSwitch :model-value="eff('tool_web_search')" :label="$t('settings.toolWebSearch')" :help="$t('settings.toolWebSearchHelp')" :disabled="!eff('tools_enabled') || !toolsSupported" @update:model-value="setOv('tool_web_search', $event)">
+        <UiSwitch
+          v-for="field in TOOL_FIELDS"
+          :key="field.key"
+          :model-value="eff(field.key)"
+          :label="$t(field.labelKey)"
+          :help="field.helpKey ? $t(field.helpKey) : ''"
+          :disabled="!eff('tools_enabled') || !toolsSupported"
+          @update:model-value="setOv(field.key, $event)"
+        >
           <template #action>
-            <OverrideReset :overridden="overridden('tool_web_search')" @use-global="reset('tool_web_search')" />
-          </template>
-        </UiSwitch>
-        <UiSwitch :model-value="eff('tool_fetch_url')" :label="$t('settings.toolFetchUrl')" :help="$t('settings.toolFetchUrlHelp')" :disabled="!eff('tools_enabled') || !toolsSupported" @update:model-value="setOv('tool_fetch_url', $event)">
-          <template #action>
-            <OverrideReset :overridden="overridden('tool_fetch_url')" @use-global="reset('tool_fetch_url')" />
-          </template>
-        </UiSwitch>
-        <UiSwitch :model-value="eff('tool_datetime')" :label="$t('settings.toolDatetime')" :disabled="!eff('tools_enabled') || !toolsSupported" @update:model-value="setOv('tool_datetime', $event)">
-          <template #action>
-            <OverrideReset :overridden="overridden('tool_datetime')" @use-global="reset('tool_datetime')" />
-          </template>
-        </UiSwitch>
-        <UiSwitch :model-value="eff('tool_calculator')" :label="$t('settings.toolCalculator')" :disabled="!eff('tools_enabled') || !toolsSupported" @update:model-value="setOv('tool_calculator', $event)">
-          <template #action>
-            <OverrideReset :overridden="overridden('tool_calculator')" @use-global="reset('tool_calculator')" />
-          </template>
-        </UiSwitch>
-        <UiSwitch :model-value="eff('tool_random')" :label="$t('settings.toolRandom')" :disabled="!eff('tools_enabled') || !toolsSupported" @update:model-value="setOv('tool_random', $event)">
-          <template #action>
-            <OverrideReset :overridden="overridden('tool_random')" @use-global="reset('tool_random')" />
+            <OverrideReset :overridden="overridden(field.key)" @use-global="reset(field.key)" />
           </template>
         </UiSwitch>
         <div v-if="eff('tools_enabled')" class="border-t border-edge pt-3">
@@ -249,6 +237,7 @@ async function remove() {
                 <OverrideReset :overridden="overridden('tool_max_calls')" @use-global="reset('tool_max_calls')" />
               </div>
               <UiNumberField :model-value="eff('tool_max_calls')" :label="$t('settings.toolMaxCalls')" :min="1" @update:model-value="setOv('tool_max_calls', $event)" />
+              <p class="mt-0.5 text-xs text-muted">{{ $t('settings.toolMaxCallsHelp') }}</p>
             </div>
           </div>
         </div>

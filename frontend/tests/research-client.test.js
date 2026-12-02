@@ -1013,3 +1013,177 @@ test('failed research settlement stays hidden', async () => {
     restore()
   }
 })
+// RESF-8
+test('startRun claims and acknowledges a terminal retry successor', async () => {
+  const restore = freshResearchBrowser()
+  vi.resetModules()
+  const store = await import('../src/state/store.js')
+  const { db } = await import('../src/state/db.js')
+  const research = await import('../src/research/coordinator.js')
+  const acknowledgements = []
+  globalThis.fetch = async (url, init = {}) => {
+    if (url === '/api/research' && init.method === 'POST') {
+      return Response.json({ id: 'new-attempt', outcome: 'created', status: 'done', phase: 'finished', payload: { name: 'settled', summary: 'settled', report: { text: 'settled' } }, spend: { usd: 0.5, models: {} } })
+    }
+    if (url.endsWith('/ack')) {
+      acknowledgements.push(url.split('/').at(-2))
+      return new Response(null, { status: 404 })
+    }
+    if (init.method === 'DELETE') return Response.json({})
+    throw new Error(`Unexpected request ${url}`)
+  }
+  try {
+    await store.initStore()
+    const id = store.createConversation().id
+    await nextTick()
+    await store.importData({ conversations: [], runs: [{ id: 'retry-run', convoId: id, serverId: 'old-attempt', status: 'starting', retryFailed: true, phase: '', events: [], input: {}, prepared: { brief: { objective: 'retry', questions: [] } }, answers: {}, settings: { model: 'test-model' }, createdAt: Date.now() }] })
+    const run = store.runById('retry-run')
+    await nextTick()
+    await store.persistNow()
+    expect(await research.startRun(run), 'start: terminal successor accepted').toBe(true)
+    expect(run.serverId, 'successor claimed in memory').toBe('new-attempt')
+    expect((await db.runs.get(run.id))?.serverId, 'successor claimed durably').toBe('new-attempt')
+    expect(run.status, 'successor settled').toBe('done')
+    expect(acknowledgements, 'ack targeted at successor').toEqual(['new-attempt'])
+  } finally {
+    db.close()
+    restore()
+  }
+})
+
+// RESF-9
+test('a cancelled successor start discards only the attempt this request created', async () => {
+  const restore = freshResearchBrowser()
+  vi.resetModules()
+  const store = await import('../src/state/store.js')
+  const { db } = await import('../src/state/db.js')
+  const research = await import('../src/research/coordinator.js')
+  const { setImmediate } = await import('node:timers/promises')
+  const discarded = []
+  try {
+    await store.initStore()
+    for (const { outcome, attemptId, expectDiscarded } of [
+      { outcome: 'created', attemptId: 'created-successor', expectDiscarded: true },
+      { outcome: 'already_running', attemptId: 'claimed-successor', expectDiscarded: false },
+    ]) {
+      const lateStart = Promise.withResolvers()
+      let starts = 0
+      globalThis.fetch = async (url, init = {}) => {
+        if (url === '/api/research' && init.method === 'POST') { starts++; return lateStart.promise }
+        if (init.method === 'DELETE') { discarded.push(url.split('/').at(-1)); return Response.json({}) }
+        throw new Error(`Unexpected request ${url}`)
+      }
+      const id = store.createConversation().id
+      await nextTick()
+      await store.importData({ conversations: [], runs: [{ id: `cancel-${outcome}`, convoId: id, serverId: 'old-attempt', status: 'starting', retryFailed: true, phase: '', events: [], input: {}, prepared: { brief: { objective: 'cancel', questions: [] } }, answers: {}, settings: { model: 'test-model' }, createdAt: Date.now() }] })
+      const run = store.runById(`cancel-${outcome}`)
+      await nextTick()
+      await store.persistNow()
+      const work = research.startRun(run)
+      for (let i = 0; i < 100 && !starts; i++) await setImmediate()
+      const stopping = research.stopRun(run)
+      lateStart.resolve(Response.json({ id: attemptId, outcome, status: 'running', phase: 'research' }))
+      await work
+      await stopping
+      expect(run.status, `${outcome}: cancelled successor stays cancelled`).toBe('cancelled')
+      if (expectDiscarded) {
+        expect(discarded, `${outcome}: created successor discarded`).toContain(attemptId)
+      } else {
+        expect(discarded, `${outcome}: attempt NOT in discarded`).not.toContain(attemptId)
+      }
+    }
+  } finally {
+    db.close()
+    restore()
+  }
+})
+
+// RESF-9
+test('tailRun recovery discards a successor created during Stop', async () => {
+  const restore = freshResearchBrowser()
+  vi.resetModules()
+  const store = await import('../src/state/store.js')
+  const { db } = await import('../src/state/db.js')
+  const research = await import('../src/research/coordinator.js')
+  const { setImmediate } = await import('node:timers/promises')
+  const discarded = []
+  const lateStart = Promise.withResolvers()
+  let starts = 0
+  globalThis.fetch = async (url, init = {}) => {
+    if (url === '/api/research' && init.method === 'POST') { starts++; return lateStart.promise }
+    if (url.includes('/stream?')) return Response.json({ detail: { code: 'no_such_run', message: 'missing' } }, { status: 404 })
+    if (init.method === 'DELETE') { discarded.push(url.split('/').at(-1)); return Response.json({}) }
+    throw new Error(`Unexpected request ${url}`)
+  }
+  try {
+    await store.initStore()
+    const id = store.createConversation().id
+    await nextTick()
+    await store.importData({ conversations: [], runs: [{ id: 'recover-run', convoId: id, serverId: 'old-attempt', status: 'running', phase: 'gathering', events: [], input: {}, prepared: { brief: { objective: 'recover', questions: [] } }, answers: {}, settings: { model: 'test-model' }, checkpoint: {}, createdAt: Date.now(), updatedAt: Date.now() }] })
+    const run = store.runById('recover-run')
+    await nextTick()
+    await store.persistNow()
+    const work = research.tailRun(run)
+    for (let i = 0; i < 100 && !starts; i++) await setImmediate()
+    expect(starts, 'recovery: successor start request issued').toBe(1)
+    const stopping = research.stopRun(run)
+    lateStart.resolve(Response.json({ id: 'recovered-successor', outcome: 'created', status: 'running', phase: 'research' }))
+    await work
+    await stopping
+    expect(run.status, 'recovery: run stays cancelled').toBe('cancelled')
+    expect(discarded, 'recovery: created successor discarded').toContain('recovered-successor')
+  } finally {
+    lateStart.resolve(Response.json({ id: 'recovered-successor', outcome: 'created', status: 'running', phase: 'research' }))
+    db.close()
+    restore()
+  }
+})
+
+// RESF-10
+test("a resolved answer converts the run's research turn back to chat by its ids", async () => {
+  const restore = freshResearchBrowser()
+  vi.resetModules()
+  const store = await import('../src/state/store.js')
+  const { db } = await import('../src/state/db.js')
+  const { useStreamOrchestration } = await import('../src/research/orchestration.js')
+  const { setImmediate } = await import('node:timers/promises')
+  let chatCount = 0
+  globalThis.fetch = async (url) => {
+    if (url === '/api/chat') { chatCount++; return new Response('data: {"text":"direct answer"}\n\ndata: {"done":true}\n\n') }
+    throw new Error(`Unexpected request ${url}`)
+  }
+  try {
+    await store.initStore()
+    const id = store.createConversation().id
+    await nextTick()
+    const convo = store.conversations.value.find((item) => item.id === id)
+    convo.mode = 'research'
+    convo.messages.push({ id: 'question', role: 'user', content: 'question', mode: 'research', createdAt: 1 })
+    convo.messages.push({ id: 'reply', role: 'assistant', content: '', mode: 'research', createdAt: 2 })
+    convo.messages.push({ id: 'extra', role: 'user', content: 'second turn', mode: 'research', createdAt: 3 })
+    const userMsg = convo.messages.find((m) => m.id === 'question')
+    const extra = convo.messages.find((m) => m.id === 'extra')
+    const run = store.createRun(convo, 'question', 'reply', {}, { brief: { objective: 'retry', questions: [] } }, { model: 'test-model' })
+    userMsg.runId = run.id
+    convo.messages.find((m) => m.id === 'reply').runId = run.id
+    const staleRun = store.createRun(convo, 'question-other', 'reply-other', {}, { brief: { objective: 'stale', questions: [] } }, { model: 'test-model' })
+    staleRun.convoId = 'other-conversation'
+    await nextTick()
+    const orchestration = useStreamOrchestration()
+    orchestration.answerTurn(run)
+    orchestration.answerTurn(run)
+    orchestration.answerTurn(staleRun)
+    for (let i = 0; i < 100 && !convo.messages.some((m) => m.content === 'direct answer'); i++) await setImmediate()
+    expect(convo.messages.filter((m) => m.role === 'assistant' && m.content === 'direct answer').length, 'answer: exactly one new assistant message').toBe(1)
+    expect(store.runById(run.id), 'answer: run removed').toBeNull()
+    expect(store.runById(staleRun.id), 'stale run: another conversation untouched').not.toBeNull()
+    expect(convo.messages.find((m) => m.id === 'reply'), 'answer: placeholder removed').toBeUndefined()
+    expect(userMsg.mode, "answer: the run's question converts").toBe('chat')
+    expect(userMsg.runId, 'answer: run link cleared').toBeUndefined()
+    expect(extra.mode, 'extra turn after the placeholder stays research').toBe('research')
+    expect(chatCount, 'stale run: no chat completion started').toBe(1)
+  } finally {
+    db.close()
+    restore()
+  }
+})

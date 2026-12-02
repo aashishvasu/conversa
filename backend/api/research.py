@@ -1,5 +1,6 @@
 """Research preparation and run endpoints."""
 
+from logging import getLogger
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -7,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from api.auth import require_auth
-from api.chat import Msg, SystemParts, render_system
+from api.prompt import Msg, SystemParts, render_system
 from api.sse import sse
 from providers import DEFAULT_MODEL, complete_messages
 from public_error import public_error
@@ -120,6 +121,7 @@ async def research_prepare(req: "PrepareRequest", _=Depends(require_auth)):
     except ValueError as error:
         raise HTTPException(502, {"code": "research_prepare_failed", "message": str(error)}) from error
     except Exception as error:
+        getLogger(__name__).warning("research prepare failed: %s", error)
         # Safe public message keeps the actionable reason (auth, balance, quota) without the raw upstream body or request id.
         pub = public_error(error)
         raise HTTPException(

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { clampEffort, effectiveSettings } from '../src/state/settings.js'
+import { SETTING_KEYS, TOOL_FIELDS, clampEffort, effectiveSettings, enabledTools } from '../src/state/settings.js'
 import {
   cacheModels,
   globalSettings,
@@ -83,4 +83,24 @@ test('effort clamps to a supported level', async () => {
   for (const [name, levels, requested, expected] of cases) {
     expect(clamp(levels, requested), name).toBe(expected)
   }
+})
+// SET-9: the tool catalog is the single source for the tool switches and the enabled allowlist. Every
+// tool switch setting in the key list is cataloged with its display metadata, in display order, and
+// enabledTools resolves the allowlist from that same catalog.
+test('TOOL_FIELDS drives the tool switches and the enabled allowlist', () => {
+  const switchKeys = SETTING_KEYS.filter((k) => k.startsWith('tool_') && k !== 'tool_max_rounds' && k !== 'tool_max_calls')
+  expect(TOOL_FIELDS.map((field) => field.key), 'each tool switch setting is cataloged in TOOL_FIELDS').toEqual(switchKeys)
+  for (const field of TOOL_FIELDS) {
+    expect(typeof field.tool, `tool name present for ${field.key}`).toBe('string')
+    expect(field.labelKey, `display label key present for ${field.key}`).toMatch(/^settings\./)
+  }
+
+  const on = { tools_enabled: true }
+  for (const field of TOOL_FIELDS) on[field.key] = true
+  expect(enabledTools(on), 'allowlist follows TOOL_FIELDS order').toEqual(TOOL_FIELDS.map((field) => field.tool))
+
+  on[TOOL_FIELDS[0].key] = false
+  expect(enabledTools(on), 'a disabled switch drops that tool only').toEqual(TOOL_FIELDS.slice(1).map((field) => field.tool))
+  expect(enabledTools({ tools_enabled: false }), 'master switch off yields no tools').toEqual([])
+  expect(enabledTools(), 'missing settings: no tools').toEqual([])
 })

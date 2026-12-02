@@ -3,7 +3,8 @@ import { Ban, ChevronDown, CircleCheck, GripVertical, X } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { ToggleGroupItem, ToggleGroupRoot } from 'reka-ui'
 import { utilityCall } from '../jobs/utility.js'
-import { CARDGEN_SYSTEM, effectiveCards, matchedCardIds, parseGeneratedCards } from '../prompt/cards.js'
+import { CARDGEN_SYSTEM, effectiveCards, parseGeneratedCards } from '../prompt/cards.js'
+import { previewCardIds } from '../prompt/payload.js'
 import { addCard, cardOverrideOf, insertGeneratedCards, reorderCard, removeCard as removeCardOp, setCardForce, setCardOverride } from '../prompt/cardMutations.js'
 import { effectiveSettings } from '../state/settings.js'
 import { workspaceOf } from '../state/store.js'
@@ -22,11 +23,7 @@ const ws = computed(() => workspaceOf(props.convo))
 
 // Live preview: which cards would fire against the current send window.
 // Includes workspace cards so the read-only section below gets active dots too.
-const active = computed(() => {
-  const n = effectiveSettings(props.convo).num_messages_to_send
-  const turns = (props.convo.messages || []).filter((m) => m.role !== 'system').slice(-n)
-  return matchedCardIds(effectiveCards(props.convo, ws.value), turns, props.convo.scanAssistant)
-})
+const active = computed(() => previewCardIds(props.convo, ws.value, effectiveSettings(props.convo)))
 
 // Per-convo override of a shared workspace card: same tri-state as force, stored on the convo (cardOverrides), so it applies to this conversation alone.
 
